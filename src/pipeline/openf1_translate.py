@@ -7,7 +7,7 @@ OpenF1 spreads the same facts over eight tables and leaves some out. This module
 each time Silver is built, so the cleaner, Gold, the analytics and the models keep their code.
 
 It is PURE: tables in, tables out, no file and no network. Every rule below was measured against the FastF1 lake
-(70 races, docs/openf1_migration.md).
+(70 races).
 
 THE CLOCK. Session time 0 = LIGHTS OUT, so that a lap's end is the official race time at that moment. It is found
 from the first "SESSION STARTED" among Race Control's messages (OpenF1 merges F1's session-status feed into them, to

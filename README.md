@@ -96,12 +96,11 @@ Every table is checked against a data contract before it is written, and every d
 
 **Telemetry** covers all 90 races: 1,789 car-races and 97 million samples. Each race gets a quality report covering data holes, lap
 length, speed against position and the finish line's place on the map. 74 races pass every check. The others are source faults, such as
-feed outages or one car's speed sensor, and 2026 has more of them (Monaco 2026's car positions stop 45 minutes before the flag)
-([guide](docs/phase5_step0_telemetry.md)).
+feed outages or one car's speed sensor, and 2026 has more of them (Monaco 2026's car positions stop 45 minutes before the flag).
 
 **Where the data comes from.** Everything comes from [OpenF1](https://openf1.org), free from 2023, no login. Until October 2026 the lap
-data came from FastF1, which F1's archive now refuses without a paid login. The move is documented step by step in
-[docs/openf1_migration.md](docs/openf1_migration.md): the lake was rebuilt from OpenF1 beside the old one and compared race by race;
+data came from FastF1, which F1's archive now refuses without a paid login. The move:
+the lake was rebuilt from OpenF1 beside the old one and compared race by race;
 every analytics headline and every model score above was reproduced on it.
 
 ### The Analyze window
@@ -159,7 +158,7 @@ rewind-safe insight windows).
 Every race, sprint and qualifying session from 2023 on replays from the data lake (OpenF1's telemetry): 90 races so far. A session
 that is not in the lake yet is downloaded first, about 3 minutes, once. Checked against FastF1 on the one race weekend both have
 (Baku 2026): in the race the same car is a median 0.5 m apart in the two replays, with the same order 99.6 % of the time and the same
-result; in qualifying all 47 fastest laps have the same time ([guide](docs/openf1_migration.md)).
+result; in qualifying all 47 fastest laps have the same time.
 
 **Current limits:** the track outline of a race is drawn from a race lap, and gaps between cars update about every 4 s. Seasons before
 2023 are not available: OpenF1 starts there.
