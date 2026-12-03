@@ -8,7 +8,7 @@ Runs Bronze -> Silver -> Gold for one session and prints a summary.
     python -m src.pipeline.runner --year 2024 --round 12 --no-telemetry   # laps only
 
 Bronze is never downloaded twice: what is there is kept, and only what it lacks is fetched, from OpenF1
-(openf1_bronze.py; docs/openf1_migration.md has why not FastF1 any more). Races and sprints go through the whole
+(openf1_bronze.py). Races and sprints go through the whole
 pipeline; qualifying stops at Bronze (src/lib/lake_qualifying.py reads it). For many races at once, see backfill.py.
 """
 
