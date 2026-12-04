@@ -26,6 +26,9 @@ def stamp(seconds):
     return (pd.Timestamp(DAY + "16:00:00") + pd.Timedelta(seconds=seconds)).isoformat() + "+00:00"
 
 
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "openf1"
+
+
 def messages(*rows):
     """Race Control rows from (seconds, message, flag, scope, sector)."""
     return pd.DataFrame([{"date": stamp(t), "message": m, "flag": f, "scope": s, "sector": k}
@@ -208,6 +211,56 @@ def test_a_red_flag_restart_runs_under_the_safety_car_only_if_race_control_spoke
     rolling = messages(*stopped, (2500.0, tr.SESSION_STARTED, None, None, None), (2540.0, "ROLLING START", None, None, None))
     timeline = tr.status_timeline(rolling, T0)
     assert timeline["code"].tolist() == ["1", "5", "1"] and timeline["t_sec"].iloc[-1] == pytest.approx(2500.0 - zero)
+
+
+def test_a_red_flag_given_only_as_text_is_a_red_flag():
+    """Mexico City 2026, lap 45: Race Control's red flag has no flag value, only the text (all four 2026 red flags)."""
+    rc = messages(START, (900.0, "SAFETY CAR DEPLOYED", None, None, None),
+                  (1000.0, "SESSION ABORTED", None, None, None),
+                  (1001.0, "RED FLAG - RACE SUSPENDED", None, None, None),
+                  (1500.0, "TRACK CLEAR", "CLEAR", "Track", None),                 # clear, but the race is still stopped
+                  (2500.0, tr.SESSION_STARTED, None, None, None),
+                  (2540.0, "ROLLING START", None, None, None),
+                  (6000.0, "CHEQUERED FLAG", "CHEQUERED", "Track", None))          # contains "RED FLAG": not one
+    timeline = tr.status_timeline(rc, T0)
+    zero = 100.0 + tr.LIGHTS_AFTER_MESSAGE_SEC
+    assert timeline["code"].tolist() == ["1", "4", "5", "1"]
+    assert timeline["t_sec"].tolist()[2:] == pytest.approx([1001.0 - zero, 2500.0 - zero])
+    assert tr.is_red_flag("RED FLAG", "RED") and tr.is_red_flag("RED FLAG - RACE SUSPENDED", "")
+    assert not tr.is_red_flag("CHEQUERED FLAG", "CHEQUERED") and not tr.is_red_flag("WAVED BLUE FLAG FOR CAR 20", "BLUE")
+    assert not tr.is_red_flag("INCIDENT INVOLVING CAR 6 (HAD) NOTED - RED FLAG INFRINGEMENT", "")   # a stewards' note
+
+
+def test_a_text_red_flag_also_stops_the_search_for_a_start_message():
+    """After a restart behind the safety car with no start message before the NEXT red flag, the safety car is capped
+    (RESTART_SC_MAX_SEC). The search must stop at a red flag given only as text, not run on to a later start."""
+    rc = messages(START, (900.0, "RED FLAG - RACE SUSPENDED", None, None, None),
+                  (1800.0, "SAFETY CAR LIGHTS ON", None, None, None),
+                  (2500.0, tr.SESSION_STARTED, None, None, None),
+                  (2900.0, "RED FLAG - RACE SUSPENDED", None, None, None),       # stopped again, 400 s later
+                  (2950.0, "STANDING START", None, None, None),                  # the NEXT restart's procedure
+                  (4000.0, tr.SESSION_STARTED, None, None, None))
+    timeline = tr.status_timeline(rc, T0)
+    zero = 100.0 + tr.LIGHTS_AFTER_MESSAGE_SEC
+    assert timeline["code"].tolist() == ["1", "5", "4", "1", "5", "1"]
+    assert timeline["t_sec"].iloc[3] == pytest.approx(2500.0 - zero + tr.RESTART_SC_MAX_SEC)
+
+
+def test_monaco_2026_red_flag_restart_golden():
+    """Monaco 2026, laps 66-72, Race Control as delivered: red flag (text only) at 14:35:07, TRACK CLEAR at 15:00:48
+    while stopped, SAFETY CAR LIGHTS ON, restart 15:12:00 behind the safety car, standing start 15:14:26."""
+    rc = pd.read_parquet(FIXTURES / "monaco_2026_race_control_laps_66_72.parquet")
+    t0 = pd.Timestamp("2026-06-07 13:00:00")                     # UTC without a zone, as the pipeline compares times
+    timeline = tr.status_timeline(rc, t0)
+
+    def code_at(clock):
+        t = (pd.Timestamp(f"2026-06-07 {clock}") - t0).total_seconds()
+        return timeline[timeline["t_sec"] <= t]["code"].iloc[-1]
+
+    assert code_at("14:35:08") == "5"
+    assert code_at("15:05:00") == "5"            # the track is clear, the race is still stopped (the old rule: green)
+    assert code_at("15:13:00") == "4"            # the restart behind the safety car
+    assert code_at("15:15:00") == "1"            # after the standing start
 
 
 def test_a_lap_that_would_end_before_it_starts_has_no_end():
