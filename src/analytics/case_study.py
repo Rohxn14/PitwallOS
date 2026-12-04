@@ -4,7 +4,7 @@ Phase 6.3: one race through the whole project (the case study, docs/case_study_h
 Every number in the write-up comes from here: read from the lake and the reports, never typed in by hand, so the
 write-up cannot drift from what the analytics say. Any development race works; Hungary 2024 is the default.
 
-    python -m src.analytics.case_study                                   # Hungary 2024, PIA and NOR (~1-2 min)
+    python -m src.analytics.case_study                                   # Hungary 2024, PIA and NOR (~45 s)
     python -m src.analytics.case_study --season 2024 --round 13 --pair PIA NOR [--no-model] [--lake data]
 
 Writes the report case_study_<season>_<round>.csv: one row per fact (section, quantity, value, source).
@@ -57,8 +57,9 @@ def order_changes(laps: pd.DataFrame, a: str, b: str) -> pd.DataFrame:
 
 def gap_at_line(laps: pd.DataFrame, a: str, b: str, without_pit_laps: bool = True) -> pd.Series:
     """Per lap, how long after a the car b crossed the line, in seconds: positive = a ahead on the road. Only laps both
-    have an end for; without_pit_laps drops the laps where either is in or out of the pits (a car in the pit lane is
-    ~20 s 'behind' for a lap: Hungary 2024, PIA 21 s 'ahead' of NOR at the end of NOR's in-lap)."""
+    have an end for. without_pit_laps drops the laps where either car is in or out of the pits: between two cars' stops
+    the gap at the line holds a ~20 s pit stop that one has made and the other has not yet (Hungary 2024: PIA "21 s
+    ahead" at the end of lap 17, NOR's out-lap), which is real but says nothing about who is quicker."""
     pair = laps[laps["driver_code"].isin([a, b])]
     end = pair.pivot_table(index="lap_number", columns="driver_code", values="lap_end_sec", aggfunc="first")
     if not {a, b} <= set(end.columns):
@@ -68,6 +69,18 @@ def gap_at_line(laps: pd.DataFrame, a: str, b: str, without_pit_laps: bool = Tru
         pit = pair[pair["is_in_lap"].astype(bool) | pair["is_out_lap"].astype(bool)]["lap_number"].unique()
         gap = gap[~gap.index.isin(pit)]
     return gap.rename("gap_sec")
+
+
+def margin_at_flag(laps: pd.DataFrame, a: str, b: str) -> Optional[float]:
+    """How far a finished ahead of b on the race's last lap, in seconds (negative: b ahead), from all laps, pit laps
+    included (a red-flag finish ends on in- and out-laps: Australia 2023). The last lap is the last one any car
+    completed: Silver also holds the lap begun after the flag, never finished. None unless both completed it."""
+    finished = laps[laps["lap_end_sec"].notna()]
+    if finished.empty:
+        return None
+    gap = gap_at_line(laps, a, b, without_pit_laps=False)
+    final = int(finished["lap_number"].max())
+    return float(gap[final]) if final in gap.index else None
 
 
 def laps_given_away(laps: pd.DataFrame, driver: str, threshold: float = GIVE_AWAY_SEC,
@@ -126,7 +139,7 @@ def facts(season: int = CASE[0], round_number: int = CASE[1], pair: Tuple[str, s
 
     def add(section: str, quantity: str, value, source: str) -> None:
         if isinstance(value, (float, np.floating)):
-            value = round(float(value), 3)
+            value = "unknown" if pd.isna(value) else int(value) if float(value).is_integer() else round(float(value), 3)
         out.append({"section": section, "quantity": quantity, "value": value, "source": source})
 
     def missing(section: str, report: str, command: str) -> None:
@@ -154,14 +167,21 @@ def facts(season: int = CASE[0], round_number: int = CASE[1], pair: Tuple[str, s
     for _, change in order_changes(laps, a, b).iterrows():
         add("pair", f"{change['ahead']} ahead of the other from lap", int(change["lap_number"]), "Silver positions")
     gap = gap_at_line(laps, a, b)
-    if len(gap):
-        add("pair", f"largest lead of {a} over {b} at the line (pit laps left out), s", round(float(gap.max()), 3), "Silver lap ends")
-        add("pair", f"largest lead of {b} over {a} at the line (pit laps left out), s", round(float(-gap.min()), 3), "Silver lap ends")
-        add("pair", f"{a}'s margin at the flag, s", round(float(gap.iloc[-1]), 3), "Silver lap ends")
+    for lead, who, other in ((gap.max() if len(gap) else np.nan, a, b), (-gap.min() if len(gap) else np.nan, b, a)):
+        if lead > 0:                                   # only a driver who led at some point has a largest lead
+            add("pair", f"largest lead of {who} over {other} at the line (pit laps left out), s", float(lead), "Silver lap ends")
+    margin = margin_at_flag(laps, a, b)
+    if margin is not None:
+        add("pair", f"{a}'s margin over {b} on the last lap, s", margin, "Silver lap ends")
+    mistakes = _report("corner_mistakes", season, round_number, root)
     for driver in pair:
         for _, lap in laps_given_away(laps, driver).iterrows():
-            add("pair", f"{driver} lap {int(lap['lap_number'])} slower than his recent laps by, s", lap["lost_sec"],
-                "Silver laps")
+            n = int(lap["lap_number"])
+            add("pair", f"{driver} lap {n} slower than his recent laps by, s", lap["lost_sec"], "Silver laps")
+            if mistakes is not None:
+                for _, m in mistakes[(mistakes["driver_code"] == driver) & (mistakes["lap_number"] == n)].iterrows():
+                    add("pair", f"  {driver} lap {n}: time lost at turn {m['corner']}, s", float(m["loss_sec"]),
+                        "corner_mistakes (telemetry)")
 
     report = _report("race_report", season, round_number, root)
     if report is None:
@@ -170,7 +190,8 @@ def facts(season: int = CASE[0], round_number: int = CASE[1], pair: Tuple[str, s
         for _, row in report.iterrows():
             value = pd.to_numeric(row["value"], errors="coerce")
             spread = f", {row['uncertainty']}" if isinstance(row["uncertainty"], str) else ""
-            add("analytics", row["quantity"], row["value"] if pd.isna(value) else float(value),
+            text = row["value"] if isinstance(row["value"], str) else np.nan       # e.g. "none"; NaN stays unknown
+            add("analytics", row["quantity"], float(value) if pd.notna(value) else text,
                 f"race_report (step {row['step']}{spread})")
 
     undercuts = _report("undercuts", season, round_number, root)
@@ -182,15 +203,21 @@ def facts(season: int = CASE[0], round_number: int = CASE[1], pair: Tuple[str, s
                 f"(in lap {int(row['car_ahead_in_lap'])}), {row['gap_before_sec']:.2f} s behind",
                 f"worked {bool(row['worked'])}: gained {row['gain_sec']:.3f} s (stop {row['stop_gain_sec']:.2f}, "
                 f"between {row['between_gain_sec']:.2f}, track {row['track_gain_sec']:.2f})", "undercuts")
-            add("strategy", f"  tyres: {row['driver_code']} {row['compound_before']} ({int(row['tyre_age_before'])} laps old) "
-                f"-> {row['compound_after']}; {row['car_ahead']} {row['car_ahead_compound_before']} "
-                f"({int(row['car_ahead_tyre_age_before'])} laps old) -> {row['car_ahead_compound_after']}", "", "undercuts")
+            in_lap = int(row["in_lap"])
+            ages = laps[(laps["lap_number"] == in_lap) & laps["driver_code"].isin([row["driver_code"], row["car_ahead"]])]
+            ages = dict(zip(ages["driver_code"], ages["tyre_life"]))
+            age = lambda d: "unknown" if pd.isna(ages.get(d, np.nan)) else f"{int(ages[d])} laps old"
+            add("strategy", f"  tyres on lap {in_lap}, when {row['driver_code']} stopped",
+                f"{row['driver_code']} {row['compound_before']} {age(row['driver_code'])} -> {row['compound_after']}; "
+                f"{row['car_ahead']} {row['car_ahead_compound_before']} {age(row['car_ahead'])} "
+                f"(-> {row['car_ahead_compound_after']} on lap {int(row['car_ahead_in_lap'])})", "Silver laps, undercuts")
 
     stops = _report("pit_stops", season, round_number, root)
     if stops is not None:
         for _, row in stops[stops["driver_code"].isin(pair)].iterrows():
+            seconds = lambda x: "unknown" if pd.isna(x) else f"{float(x):.1f}"        # 2023 rounds 1-6: no pit table
             add("strategy", f"{row['driver_code']} stop on lap {row['lap_number']}: pit lane / stationary, s",
-                f"{row['pit_lane_time_sec']:.1f} / {row['stationary_sec']:.1f}", "pit_stops (stationary from telemetry)")
+                f"{seconds(row['pit_lane_time_sec'])} / {seconds(row['stationary_sec'])}", "pit_stops (stationary from telemetry)")
 
     try:
         race = compare.load_race(season, round_number, SESSION, root)
@@ -199,11 +226,19 @@ def facts(season: int = CASE[0], round_number: int = CASE[1], pair: Tuple[str, s
     else:
         deleted = set(laps.loc[laps["driver_code"].isin(pair) & laps["is_deleted"].fillna(False).astype(bool),
                                "lap_number"].astype(int))
+        limits = _report("track_limits", season, round_number, root)     # fuller: Silver misses some deletions
+        if limits is not None:
+            standing = limits[limits["driver_code"].isin(pair) & ~limits["reinstated"].fillna(False).astype(bool)]
+            deleted |= set(standing["lap_number"].dropna().astype(int))
+        full = compare.compare(race.features, race.lap_table, a, b)
+        deleted &= set(full.laps)                                         # only deleted laps that were paired
         kept = (race.features[~race.features["lap_number"].isin(deleted)],
                 race.lap_table[~race.lap_table["lap_number"].isin(deleted)])
-        for label, (features, lap_table) in (("paired laps", (race.features, race.lap_table)),
-                                             ("paired laps without deleted ones", kept)):
-            result = compare.compare(features, lap_table, a, b)
+        versions = [("paired laps", (race.features, race.lap_table))]
+        if deleted:
+            versions.append(("paired laps without deleted ones", kept))
+        for label, (features, lap_table) in versions:
+            result = full if label == "paired laps" else compare.compare(features, lap_table, a, b)
             slow = -result.slow_gap_sec()
             add("pace", f"{a}'s lead per lap over {b}, {label} ({len(result.laps)}): mean / median, s",
                 f"{-result.lap_gap_mean_sec:+.3f} / {-result.lap_gap_median_sec:+.3f}", "corner telemetry (compare)")
@@ -211,7 +246,8 @@ def facts(season: int = CASE[0], round_number: int = CASE[1], pair: Tuple[str, s
                 f"{slow:+.3f} / {-result.lap_gap_mean_sec - slow:+.3f}", "corner telemetry (compare)")
             add("pace", f"  corners {a} won (of {len(result.corners)})", result.corners_won_by_a, "corner telemetry (compare)")
         if deleted:
-            add("pace", f"deleted laps of {a} or {b} (left out above)", ", ".join(map(str, sorted(deleted))), "Silver laps")
+            add("pace", f"deleted paired laps of {a} or {b} (left out above)", ", ".join(map(str, sorted(deleted))),
+                "Silver laps, track_limits")
 
     passes = _report("overtakes", season, round_number, root)
     if passes is not None:
@@ -231,6 +267,17 @@ def facts(season: int = CASE[0], round_number: int = CASE[1], pair: Tuple[str, s
         air = lake.read_report("dirty_air", root)
     except FileNotFoundError:
         air = None
+    everything = None
+    try:
+        everything = lake.read_report("overtakes", root)
+    except FileNotFoundError:
+        pass
+    if air is not None and everything is not None:
+        dry_races = air.loc[~air["mixed"].astype(bool) & (air["season"] == season), ["season", "round"]]
+        counts = (everything[everything["status"] == "racing"].groupby(["season", "round"]).size()
+                  .reindex(pd.MultiIndex.from_frame(dry_races), fill_value=0))
+        add("racing", f"racing passes in the median dry race of {season}",
+            f"{counts.median():.0f} ({len(counts)} dry races)", "overtakes, dirty_air (wet races out)")
     if air is not None:
         dry = air[~air["mixed"].astype(bool)]
         this = dry[(dry["season"] == season) & (dry["round"] == round_number)]
@@ -261,7 +308,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--season", type=int, default=CASE[0])
     parser.add_argument("--round", type=int, default=CASE[1], dest="round_number")
     parser.add_argument("--pair", nargs=2, default=list(PAIR), metavar=("A", "B"))
-    parser.add_argument("--no-model", action="store_true", help="skip fitting the pace models (~1-2 min)")
+    parser.add_argument("--no-model", action="store_true", help="skip fitting the pace models (~40 s)")
     parser.add_argument("--lake", default=lake.DEFAULT_LAKE_ROOT)
     args = parser.parse_args(argv)
     table = facts(args.season, args.round_number, tuple(args.pair), args.lake, model=not args.no_model)

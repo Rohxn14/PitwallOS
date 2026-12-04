@@ -32,7 +32,7 @@ def the_fight(theme: Dict, root: str):
     laps = cs.silver_laps(SEASON, ROUND, root)
     gap = cs.gap_at_line(laps, A, B)
     changes = cs.order_changes(laps, A, B)
-    fig, ax = _figure(theme, 9, 4.4, f"{A} led, lost the lead at the stops, and was given it back",
+    fig, ax = _figure(theme, 9, 4.4, f"{A} led, lost the lead at the stops, and got it back on lap 68",
                       f"{A}'s lead over {B} at the line, lap by lap (seconds; below zero, {B} ahead).")
     fig.subplots_adjust(left=0.08, right=0.97, top=0.77, bottom=0.17)
     lapno, value = gap.index.to_numpy(), gap.to_numpy()
@@ -42,8 +42,8 @@ def the_fight(theme: Dict, root: str):
     lost = cs.laps_given_away(laps, A)
     change = changes["lap_number"].tolist()
     marks = [(change[0], f"lap {change[0]}: {A} passes {B} at turn 1", (12, 22)),
-             (change[1], f"lap {change[1]}: {B} ahead, after stopping 2 laps earlier", (-40, -40)),
-             (change[2], f"lap {change[2]}: {B} lets {A} by", (-150, 26))]
+             (change[1], f"lap {change[1]}: {B} ahead, after\nstopping 2 laps earlier", (-230, -34)),
+             (change[2], f"lap {change[2]}: {A} passes {B}, who had slowed", (-190, 26))]
     if len(lost):
         lap = int(lost["lap_number"].iloc[0])
         marks.append((lap, f"lap {lap}: {A} runs wide at turn 11 (lap deleted)", (10, -34)))
@@ -52,6 +52,8 @@ def the_fight(theme: Dict, root: str):
         if not len(drawn):
             continue
         at = int(drawn[0])
+        if at != lap:
+            text += f"\n(drawn at lap {at}: lap {lap} was a pit lap)"
         ax.annotate(text, (at, gap[at]), textcoords="offset points", xytext=offset, fontsize=10, color=theme["ink"],
                     arrowprops={"arrowstyle": "-", "color": theme["muted"], "linewidth": 0.8})
         ax.scatter([at], [gap[at]], s=50, color=theme["series"][0], edgecolors=theme["surface"], linewidths=2, zorder=4)
@@ -67,7 +69,7 @@ def where_the_gap_was(theme: Dict, root: str):
     result = compare.load_comparison(SEASON, ROUND, A, B, root=root)
     corners = result.corners.sort_values("corner_order")
     gain = -corners["gap_mean_sec"].to_numpy()                 # positive: A faster through that corner
-    fig, ax = _figure(theme, 9, 4.4, f"{A}'s {-result.lap_gap_mean_sec:.2f} s a lap, corner by corner",
+    fig, ax = _figure(theme, 9, 4.4, f"Where {A} gained and lost against {B}, corner by corner",
                       f"Time {A} gained (up) or lost (down) against {B} in each corner, mean over "
                       f"{len(result.laps)} laps both drove clean.")
     fig.subplots_adjust(left=0.09, right=0.97, top=0.77, bottom=0.2)
@@ -83,8 +85,9 @@ def where_the_gap_was(theme: Dict, root: str):
     ax.text(len(x) - 0.5, bottom, f"{B} faster", ha="right", va="bottom", fontsize=10, color=theme["ink"])
     slow = -result.slow_gap_sec()
     fast = -result.lap_gap_mean_sec - slow
-    _note(fig, theme, f"{A} won {result.corners_won_by_a} of {len(corners)} corners. Under {compare.SLOW_KMH:.0f} km/h: "
-                      f"{A} {slow:+.2f} s; faster corners: {A} {fast:+.2f} s. The bars add up to the lap gap.")
+    _note(fig, theme, f"{A} won {result.corners_won_by_a} of {len(corners)} corners. Under {compare.SLOW_KMH:.0f} km/h "
+                      f"{A} {slow:+.2f} s, faster corners {fast:+.2f} s: together the mean lap gap, "
+                      f"{-result.lap_gap_mean_sec:+.2f} s.\nLaps deleted for track limits are included (see the text).")
     return fig
 
 
