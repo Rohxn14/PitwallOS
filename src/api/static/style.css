@@ -16,6 +16,7 @@ select { background: var(--bg); color: var(--text); border: 1px solid var(--bord
 a { color: var(--accent); }
 footer { padding: 16px 24px; }
 details { margin: 8px 0; }
+label.option { display: block; margin: 4px 0; color: var(--dim); }
 summary { cursor: pointer; color: var(--dim); }
 
 .chart { position: relative; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; }
@@ -24,6 +25,7 @@ summary { cursor: pointer; color: var(--dim); }
 .chart .axis-label { fill: var(--dim); font-size: 11px; }
 .chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .bridge { stroke-width: 1.5; stroke-dasharray: 4 4; opacity: 0.7; }
+.chart .pit-mark { stroke: var(--panel); stroke-width: 2; }
 .chart .end-label { font-size: 12px; fill: var(--text); }
 .chart .crosshair { stroke: var(--dim); stroke-width: 1; }
 .tooltip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--border); border-radius: 4px;

@@ -11,10 +11,18 @@
     return null;
   }
 
-  // [low, high] of the time axis from lap times sorted fastest first: 0.3 s above the fastest lap, 0.5 s past the
-  // 98th percentile, so one safety-car lap does not squeeze every race lap into a flat line. Slower laps are clipped.
-  function yRange(sorted) {
-    return [sorted[0] - 0.3, sorted[Math.floor(0.98 * (sorted.length - 1))] + 0.5];
+  // [low, high] of the time axis from clean lap times sorted fastest first: 0.3 s above the fastest lap, 0.5 s past
+  // the 98th percentile, so one odd slow lap does not squeeze every race lap into a flat line (slower clean laps are
+  // clipped). `pit` = pit-stop lap times on the chart: the axis always reaches the slowest of them, never clips one.
+  function yRange(sorted, pit = []) {
+    const low = Math.min(sorted.length ? sorted[0] : Infinity, ...pit) - 0.3;
+    const high = Math.max(sorted.length ? sorted[Math.floor(0.98 * (sorted.length - 1))] : -Infinity, ...pit) + 0.5;
+    return [low, high];
+  }
+
+  // A pit-stop lap the chart may draw: into or out of the pit lane, with a time, not lap 1.
+  function isPitLap(lap) {
+    return Boolean(lap && (lap.is_in_lap || lap.is_out_lap) && lap.lap_time_sec != null && lap.lap_number !== 1);
   }
 
   // Seconds between gridlines: about 4-12 lines whatever the range.
@@ -79,7 +87,7 @@
     return Math.min(last, Math.max(first, Math.round(first + share * (last - first))));
   }
 
-  const api = { SLOT_COUNT, freeSlot, yRange, timeStep, ticks, runs, bridges, whyLeftOut, spreadLabels, lapAt };
+  const api = { SLOT_COUNT, freeSlot, yRange, isPitLap, timeStep, ticks, runs, bridges, whyLeftOut, spreadLabels, lapAt };
   root.ChartMath = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
