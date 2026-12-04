@@ -367,6 +367,55 @@ def test_qatar_through_the_cleaner_stops_tyres_and_deleted_laps(qatar):
     assert silver["air_temp_c"].notna().mean() > 0.99
 
 
+def test_qatar_every_deletion_shape_reaches_silver(qatar):
+    """Golden: Qatar 2024 has 18 track-limits deletions (FastF1 had 18). Three say 'TIME t DELETED ... (NEXT LAP)' and
+    name no lap: the old reader missed them, the lap whose official time is t is the one deleted (PIA 17, GAS 45, LAW
+    52). An unfinished lap's status is unknown (null), never an empty string that reads as 'no codes'."""
+    tables, t = qatar
+    silver, _ = cleaner.clean_laps(t.laps, t.weather, *QATAR, "R", pit_stops=t.pit_stops)
+    deleted = silver[silver["is_deleted"].astype(bool)]
+    assert len(deleted) == 18
+    found = set(zip(deleted["driver_code"], deleted["lap_number"]))
+    assert {("PIA", 17), ("GAS", 45), ("LAW", 52)} <= found
+    assert len(tr.deleted_laps(tables["race_control"])) == 15                     # the old reader alone
+    unfinished = silver["lap_end_sec"].isna()
+    assert unfinished.any() and silver.loc[unfinished, "track_status"].isna().all()
+    assert not (silver["track_status"] == "").any()
+    assert not silver.loc[unfinished, "is_green"].any()                          # unknown is not green
+
+
+def test_a_deletion_from_another_session_is_not_a_race_lap(qatar):
+    """Mexico 2026's shape: OpenF1 files Saturday's messages under the race, deletions included. A deletion dated the
+    day before lights out says nothing about the race's laps (it named Gasly's laps 2 and 3)."""
+    tables, _ = qatar
+    rc = tables["race_control"]
+    saturday = rc.iloc[[0]].assign(date="2024-11-30T15:00:00+00:00", category="Other", flag=None, scope=None,
+                                   message="CAR 1 (VER) LAP DELETED - TRACK LIMITS AT TURN 12 LAP 3 18:00:00")
+    t = tr.translate({**tables, "race_control": pd.concat([saturday, rc], ignore_index=True)})
+    ver = t.laps[t.laps["Driver"] == "VER"].set_index("LapNumber")
+    assert not bool(ver.loc[3, "Deleted"])
+    assert int(t.laps["Deleted"].sum()) == 18                                     # the race's own 18, unchanged
+
+
+def test_one_deletion_message_flags_one_lap():
+    """Mexico 2026, PIA: 'TIME 1:22.907 DELETED ... LAP 5', but 1:22.907 is lap 4's time. The two readers each placed
+    it, so it flagged both laps; now the track-limits reader alone places it, by its time."""
+    rc = pd.DataFrame({"date": ["2026-11-01T20:10:09+00:00"], "flag": [None], "scope": [None], "sector": [np.nan],
+                       "message": ["CAR 81 (PIA) TIME 1:22.907 DELETED - TRACK LIMITS AT TURN 12 LAP 5 14:10:09"]})
+    laps = pd.DataFrame({"driver_number": [81, 81, 81], "lap_number": [3, 4, 5], "lap_time_sec": [83.5, 82.907, 82.3]})
+    deleted, unplaced = tr.all_deleted_laps(rc, laps)
+    assert list(deleted) == [(81, 4)] and unplaced == 0
+
+
+def test_a_deletion_is_placed_by_its_time_then_by_its_message_lap():
+    laps = pd.DataFrame({"driver_number": [4, 4, 4], "lap_number": [10, 11, 12], "lap_time_sec": [90.1, 91.234, 90.2]})
+    offences = pd.DataFrame({"driver_number": [4, 4, 4, 4], "deleted_time_sec": [91.234, np.nan, 99.0, 91.234],
+                             "message_lap": [np.nan, 12.0, np.nan, 12.0]})
+    numbers, how = tr.offence_lap_numbers(offences, laps)
+    assert numbers[:2] == [11.0, 12.0] and np.isnan(numbers[2]) and how[:3] == ["time", "message", "unknown"]
+    assert numbers[3] == 11.0 and how[3] == "time"         # the time names the lap even when the message says another
+
+
 def test_qatar_the_classification(qatar):
     result = race_overview.classification(qatar[1].results)
     assert result.iloc[0][["driver_code", "grid", "result", "points"]].tolist() == ["VER", 2, "1:31:05.323", 25.0]

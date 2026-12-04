@@ -311,11 +311,17 @@ def made_up_events_lake(root):
                              for d in ("AAA", "BBB") for n in range(1, 13) for c in (1, 2)])
     from src.telemetry import corner_features as cf
     lake.write_table(features, lake.table_path(lake.GOLD, cf.CORNER_TABLE, 2024, 1, "R", root))
-    rc = messages("CAR 1 (AAA) TIME 1:30.900 DELETED - TRACK LIMITS AT TURN 2 LAP 9 (NEXT LAP)",
+    rc = messages("SESSION STARTED",                                   # lights out: deletions are read from here on
+                  "CAR 1 (AAA) TIME 1:30.900 DELETED - TRACK LIMITS AT TURN 2 LAP 9 (NEXT LAP)",
                   "CAR 2 (BBB) TIME 1:31.500 DELETED - TRACK LIMITS AT TURN 1 LAP 6 13:20:00",
                   "CAR 2 (BBB) TIME 1:31.500 WILL BE REINSTATED")
-    lake.write_table(rc, lake.table_path(lake.BRONZE, lake.openf1_table("race_control"), 2024, 1, "R", root))
-    lake.write_table(pd.DataFrame({"circuit_short_name": ["Madeup"]}),
+    saturday = messages("CAR 1 (AAA) LAP DELETED - TRACK LIMITS AT TURN 1 LAP 4 13:00:00")   # another session's
+    saturday["date"] = saturday["date"] - pd.Timedelta(days=1)
+    lake.write_table(pd.concat([saturday, rc], ignore_index=True),
+                     lake.table_path(lake.BRONZE, lake.openf1_table("race_control"), 2024, 1, "R", root))
+    lake.write_table(pd.DataFrame({"driver_number": [1], "lap_number": [1], "date_start": [pd.Timestamp("2024-06-30 13:00")]}),
+                     lake.table_path(lake.BRONZE, lake.openf1_table("laps"), 2024, 1, "R", root))
+    lake.write_table(pd.DataFrame({"circuit_short_name": ["Madeup"], "date_start": ["2024-06-30T13:00:00+00:00"]}),
                      lake.table_path(lake.BRONZE, lake.openf1_table("sessions"), 2024, 1, "R", root))
     lake.write_report(pd.DataFrame({"attacker": ["BBB"], "defender": ["AAA"], "first_lap": [5], "last_lap": [6],
                                     "laps": [2], "outcome": ["passed"], "season": [2024], "round": [1],

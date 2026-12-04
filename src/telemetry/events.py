@@ -223,31 +223,17 @@ def report_pits(seasons: Sequence[int], root: lake.PathLike) -> None:
 
 NEIGHBOUR_LAPS = 3            # a lap's neighbours: the same driver's laps up to this far either side ...
 MIN_NEIGHBOURS = 3            # ... clean, not deleted, same stint; at least this many, else no gain measured
-TIME_MATCH_SEC = 0.0015       # the deleted TIME in the message equals the lap's official time (ms rounding)
 AGE_BINS = [0, 5, 10, 20, 100]
 AGE_LABELS = ["1-5", "6-10", "11-20", "21+"]
 LAP_INFO = ["lap_number", "stint", "tyre_life", "compound", "lap_time_sec", "is_clean_lap", "is_deleted", "team"]
 
 
 def offence_laps(offences: pd.DataFrame, laps: pd.DataFrame) -> pd.DataFrame:
-    """Each offence with the lap whose time was deleted: the driver's lap whose official time equals the deleted
-    TIME (how = 'time'); else the lap named in the message ('message'); else unknown (lap nan). With NEXT LAP the
-    message's lap is already the deleted one: Albon, Britain 2024, 'TIME 1:43.075 ... LAP 36 (NEXT LAP)' is lap 36's
-    time."""
-    lap_numbers, how = [], []
-    for o in offences.itertuples(index=False):
-        mine = laps[laps["driver_code"] == o.driver_code]
-        hit = mine[(mine["lap_time_sec"] - o.deleted_time_sec).abs() <= TIME_MATCH_SEC] if np.isfinite(
-            o.deleted_time_sec) else mine.iloc[0:0]
-        if len(hit) == 1:
-            lap_numbers.append(float(hit["lap_number"].iloc[0]))
-            how.append("time")
-        elif np.isfinite(o.message_lap):
-            lap_numbers.append(o.message_lap)
-            how.append("message")
-        else:
-            lap_numbers.append(np.nan)
-            how.append("unknown")
+    """Each offence with the lap whose time was deleted, placed by the translation's own rule
+    (`openf1_translate.offence_lap_numbers`: the lap with the deleted TIME, else the lap in the message, else
+    unknown), so Silver's is_deleted and this report agree lap for lap."""
+    from src.pipeline.openf1_translate import offence_lap_numbers
+    lap_numbers, how = offence_lap_numbers(offences, laps, who="driver_code")
     out = offences.assign(lap_number=lap_numbers, matched_by=how)
     info = laps[["driver_code"] + LAP_INFO].astype({"lap_number": float})
     return out.merge(info, on=["driver_code", "lap_number"], how="left")
@@ -273,14 +259,15 @@ def neighbour_gain(laps: pd.DataFrame) -> pd.Series:
 def race_limits(year: int, round_number: int, root: lake.PathLike = lake.DEFAULT_LAKE_ROOT
                 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """(offences with their lap and gain, the race's clean laps with their gain and tyre age: the baseline)."""
-    from src.pipeline.openf1_translate import track_limit_offences     # the only module that knows OpenF1's wording
-    race_control = lake.read_table(lake.table_path(lake.BRONZE, lake.openf1_table("race_control"), year, round_number,
-                                                   "R", root))
-    sessions = lake.read_table(lake.table_path(lake.BRONZE, lake.openf1_table("sessions"), year, round_number, "R", root))
+    from src.pipeline import openf1_translate as tr                      # the only module that knows OpenF1's wording
+    bronze = {name: lake.read_table(lake.table_path(lake.BRONZE, lake.openf1_table(name), year, round_number, "R", root))
+              for name in ("race_control", "sessions", "laps")}
+    sessions = bronze["sessions"]
+    race_control = tr.since_lights_out(bronze["race_control"], tr.race_lights_out(bronze)[0])   # not Saturday's
     circuit = str(sessions["circuit_short_name"].iloc[0]) if "circuit_short_name" in sessions else ""
     laps = lake.read_table(lake.table_path(lake.SILVER, "laps", year, round_number, "R", root))
     laps = laps.assign(gain_sec=neighbour_gain(laps))
-    offences = offence_laps(track_limit_offences(race_control), laps)
+    offences = offence_laps(tr.track_limit_offences(race_control), laps)
     offences = offences.merge(laps[["driver_code", "lap_number", "gain_sec"]].astype({"lap_number": float}),
                               on=["driver_code", "lap_number"], how="left")
     clean = laps[laps["is_clean_lap"].astype(bool)][["driver_code", "team", "lap_number", "tyre_life", "gain_sec",
@@ -322,7 +309,7 @@ def report_limits(seasons: Sequence[int], root: lake.PathLike) -> None:
     report = offences
     offences = standing(offences)
     missed = offences["lap_number"].notna() & ~offences["is_deleted"].astype("boolean").fillna(False).astype(bool)
-    print(f"  not flagged is_deleted in Silver: {int(missed.sum())} (the translation reads only the main shape)")
+    print(f"  not flagged is_deleted in Silver: {int(missed.sum())} (laps OpenF1 does not have)")
     per_race = offences.groupby(["season", "round", "circuit"]).size()
     print("per race: median %.0f; most: %s" % (per_race.reindex(clean.groupby(["season", "round", "circuit"]).size().index,
                                                                 fill_value=0).median(),
