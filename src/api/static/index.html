@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PitwallOS</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>PitwallOS</h1>
+    <label>Race <select id="race" aria-label="Race"></select></label>
+  </header>
+
+  <main>
+    <p id="status" role="status">Loading the races ...</p>
+
+    <section id="race-view" hidden>
+      <h2 id="race-title"></h2>
+      <p id="race-facts" class="dim"></p>
+
+      <h3>Lap times</h3>
+      <p class="dim">Clean laps only (no pit, safety-car or first laps). Pick up to four drivers in the table.</p>
+      <div id="legend" class="legend"></div>
+      <div id="chart" class="chart"></div>
+
+      <h3>Result</h3>
+      <table id="result">
+        <thead><tr><th>Pos</th><th>Driver</th><th>Team</th><th>Grid</th><th>Strategy</th><th>Result</th><th>Points</th><th>Chart</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </main>
+
+  <footer class="dim">Data: OpenF1 (CC BY-NC-SA 4.0), through the PitwallOS lake. Raw data: <a href="/docs">/docs</a>.</footer>
+</body>
+</html>

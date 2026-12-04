@@ -1,13 +1,14 @@
 """
 Phase 6.2: a web API over the lake (read-only).
 
-    python -m src.api.app                       # http://127.0.0.1:8000  (docs at http://127.0.0.1:8000/docs)
+    python -m src.api.app                       # open http://127.0.0.1:8000 (the page; the API's docs at /docs)
     python -m src.api.app --lake data --port 8001
 
 What it is: a small program that answers web requests with the lake's data as JSON, so a browser page (next piece),
 a notebook or any other program can read PitwallOS's results without Python, the code or the lake on their machine.
 It adds no analysis: every answer comes from what the Analyze window already reads.
 
+    GET /                                the page (src/api/static): pick a race, its result and lap-time chart
     GET /health                          {"status": "ok", "races": 90}
     GET /races                           every race in the lake: season, round, event, place, date, laps
     GET /races/{season}/{round}          one race's overview: event, classification, strategies, data quality
@@ -32,7 +33,11 @@ from typing import Any, Dict, List, Optional, Sequence
 
 import pandas as pd
 import pyarrow.parquet as pq
+from pathlib import Path
+
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from src.analytics import race_overview
 from src.pipeline import lake
@@ -42,6 +47,7 @@ LAP_COLUMNS = ["driver_code", "team", "lap_number", "position", "compound", "tyr
                "sector1_sec", "sector2_sec", "sector3_sec", "lap_start_sec", "lap_end_sec", "track_status",
                "is_clean_lap", "is_pit_lap", "is_in_lap", "is_out_lap", "is_deleted", "pit_kind", "pit_stop_time_sec"]
 HOST = "127.0.0.1"
+STATIC = Path(__file__).resolve().parent / "static"     # the page: index.html, app.js, style.css (code, not data)
 PORT = 8000
 
 
@@ -117,6 +123,12 @@ def create_app(root: str = lake.DEFAULT_LAKE_ROOT) -> FastAPI:
     """The API over the lake at `root` (tests pass their own)."""
     app = FastAPI(title="PitwallOS", version="0.1",
                   description="Formula 1 races 2023-2026 from the PitwallOS lake (OpenF1 data, CC BY-NC-SA 4.0). Read-only.")
+
+    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+    @app.get("/", include_in_schema=False)
+    def page() -> FileResponse:
+        return FileResponse(STATIC / "index.html")
 
     @app.get("/health")
     def health() -> Dict[str, Any]:

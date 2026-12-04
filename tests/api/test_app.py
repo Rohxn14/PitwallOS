@@ -133,3 +133,34 @@ def test_the_command_listens_on_this_computer_only(monkeypatch, tmp_path):
     monkeypatch.setattr(uvicorn, "run", lambda app, host, port: started.update(host=host, port=port))
     assert api.main(["--lake", str(tmp_path)]) == 0
     assert started == {"host": "127.0.0.1", "port": 8000}
+
+
+# --- the page (piece 2) ------------------------------------------------------------------------------------------------
+
+def test_the_page_and_its_files_are_served(client):
+    page = client.get("/")
+    assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
+    assert '<script src="/static/app.js"' in page.text and '/static/style.css' in page.text
+    for name, kind in (("app.js", "javascript"), ("style.css", "text/css")):
+        response = client.get(f"/static/{name}")
+        assert response.status_code == 200 and kind in response.headers["content-type"]
+
+
+@pytest.mark.parametrize("url", ["/static/../app.py", "/static/%2e%2e/app.py", "/static/..%2fapp.py", "/static/nothing.js"])
+def test_only_the_pages_own_files_are_served(client, url):
+    assert client.get(url).status_code == 404
+
+
+def test_every_address_the_page_asks_for_exists(client):
+    import re
+    script = (api.STATIC / "app.js").read_text(encoding="utf-8")
+    asked = re.findall(r'get\(`?"?(/[^`")]*)', script)
+    assert sorted(asked) == ["/races", "/races/${key}", "/races/${key}/laps"]
+    for url in [a.replace("${key}", "2024/23") for a in asked]:
+        assert client.get(url).status_code == 200, url
+
+
+def test_the_page_never_writes_data_as_html():
+    script = (api.STATIC / "app.js").read_text(encoding="utf-8")
+    for unsafe in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+        assert unsafe not in script, unsafe
