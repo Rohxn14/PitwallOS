@@ -1,0 +1,41 @@
+/* The Analyze window's dark theme (src/gui/analysis_theme.py). Line colours: the reference palette's first four dark
+   steps, validated on #1A1A1A (lightness band, chroma, colour-blind separation 11.1, normal 21.1, contrast >= 3:1). */
+:root {
+  --bg: #121212; --panel: #1A1A1A; --border: #2A2A2A; --text: #E0E0E0; --dim: #8A8A8A; --accent: #00E5FF;
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
+header { display: flex; align-items: center; gap: 24px; padding: 12px 24px; background: var(--panel); border-bottom: 1px solid var(--border); }
+h1 { margin: 0; font-size: 18px; }
+h2 { margin: 0 0 4px; }
+h3 { margin: 28px 0 4px; font-size: 15px; }
+main { padding: 16px 24px; max-width: 1100px; }
+select { background: var(--bg); color: var(--text); border: 1px solid var(--border); padding: 4px 6px; }
+.dim { color: var(--dim); }
+a { color: var(--accent); }
+footer { padding: 16px 24px; }
+details { margin: 8px 0; }
+summary { cursor: pointer; color: var(--dim); }
+
+.chart { position: relative; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; }
+.chart svg { display: block; width: 100%; height: auto; }
+.chart .grid { stroke: var(--border); stroke-width: 1; }
+.chart .axis-label { fill: var(--dim); font-size: 11px; }
+.chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .bridge { stroke-width: 1.5; stroke-dasharray: 4 4; opacity: 0.7; }
+.chart .end-label { font-size: 12px; fill: var(--text); }
+.chart .crosshair { stroke: var(--dim); stroke-width: 1; }
+.tooltip { position: absolute; pointer-events: none; background: var(--bg); border: 1px solid var(--border); border-radius: 4px;
+           padding: 6px 8px; font-size: 12px; white-space: nowrap; }
+.legend { display: flex; gap: 16px; margin: 6px 0; min-height: 20px; }
+.legend span, .swatch-cell span { display: inline-flex; align-items: center; gap: 6px; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
+
+table { border-collapse: collapse; width: 100%; background: var(--panel); }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+th { color: var(--dim); font-weight: normal; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+tr.picked td { background: #202020; }
+button.pick { background: none; border: 1px solid var(--border); color: var(--text); border-radius: 4px; padding: 2px 8px; cursor: pointer; }
+button.pick[aria-pressed="true"] { border-color: var(--accent); }

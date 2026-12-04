@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PitwallOS</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/chart_math.js" defer></script>
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>PitwallOS</h1>
+    <label>Race <select id="race" aria-label="Race"></select></label>
+  </header>
+
+  <main>
+    <p id="status" role="status">Loading the races ...</p>
+
+    <section id="race-view" hidden>
+      <h2 id="race-title"></h2>
+      <p id="race-facts" class="dim"></p>
+
+      <h3>Lap times</h3>
+      <p class="dim">Race laps only. Dashed: laps left out (pit stops, safety car, first lap): hover to see why. Pick up to four drivers in the table.</p>
+      <div id="legend" class="legend"></div>
+      <div id="chart" class="chart"></div>
+      <details><summary>The chart's laps as a table</summary><table id="lap-table"></table></details>
+
+      <h3>Result</h3>
+      <table id="result">
+        <thead><tr><th>Pos</th><th>Driver</th><th>Team</th><th>Grid</th><th>Strategy</th><th>Result</th><th>Points</th><th>Chart</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </main>
+
+  <footer class="dim">Data: OpenF1 (CC BY-NC-SA 4.0), through the PitwallOS lake. Raw data: <a href="/docs">/docs</a>.</footer>
+</body>
+</html>
