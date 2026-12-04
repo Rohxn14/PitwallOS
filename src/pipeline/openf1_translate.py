@@ -158,6 +158,12 @@ def lap_times(laps: pd.DataFrame, t0: pd.Timestamp) -> pd.DataFrame:
 
 # --- track status --------------------------------------------------------------------------------------------
 
+def is_red_flag(message: str, flag: str) -> bool:
+    """A red flag: the flag field says RED (2023-2025), or only the text does, "RED FLAG - RACE SUSPENDED" with no
+    flag (2026: Monaco, Netherlands, Italy, Mexico City). The text must START with it: "CHEQUERED FLAG" contains it."""
+    return flag == "RED" or message.startswith("RED FLAG")
+
+
 def status_timeline(race_control: pd.DataFrame, t0: pd.Timestamp) -> pd.DataFrame:
     """Every change of track status, rebuilt from Race Control: columns t_sec, code (FastF1's codes)."""
     rc = race_control.assign(t_sec=seconds_since(race_control["date"], t0)).sort_values("t_sec", kind="stable")
@@ -189,7 +195,7 @@ def status_timeline(race_control: pd.DataFrame, t0: pd.Timestamp) -> pd.DataFram
             neutral = VSC_ENDING
         elif message.startswith("SAFETY CAR DEPLOYED"):
             neutral = SC
-        elif flag == "RED":
+        elif is_red_flag(message, flag):
             neutral = RED
         elif message.startswith("RACE WILL START BEHIND THE SAFETY CAR"):
             behind_safety_car = True
@@ -227,7 +233,7 @@ def _start_message_follows(rc: pd.DataFrame, after_sec: float) -> bool:
     """A ROLLING START / STANDING START message after `after_sec`, before the race is stopped or started again."""
     for row in rc[rc["t_sec"] > after_sec].itertuples():
         message = str(row.message or "")
-        if message == SESSION_STARTED or str(row.flag or "") == "RED":
+        if message == SESSION_STARTED or is_red_flag(message, str(row.flag or "")):
             return False
         if ("ROLLING START" in message or "STANDING START" in message) and not message.startswith("RACE WILL"):
             return True

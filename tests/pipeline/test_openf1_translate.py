@@ -210,6 +210,23 @@ def test_a_red_flag_restart_runs_under_the_safety_car_only_if_race_control_spoke
     assert timeline["code"].tolist() == ["1", "5", "1"] and timeline["t_sec"].iloc[-1] == pytest.approx(2500.0 - zero)
 
 
+def test_a_red_flag_given_only_as_text_is_a_red_flag():
+    """Mexico City 2026, lap 45: Race Control's red flag has no flag value, only the text (all four 2026 red flags)."""
+    rc = messages(START, (900.0, "SAFETY CAR DEPLOYED", None, None, None),
+                  (1000.0, "SESSION ABORTED", None, None, None),
+                  (1001.0, "RED FLAG - RACE SUSPENDED", None, None, None),
+                  (1500.0, "TRACK CLEAR", "CLEAR", "Track", None),                 # clear, but the race is still stopped
+                  (2500.0, tr.SESSION_STARTED, None, None, None),
+                  (2540.0, "ROLLING START", None, None, None),
+                  (6000.0, "CHEQUERED FLAG", "CHEQUERED", "Track", None))          # contains "RED FLAG": not one
+    timeline = tr.status_timeline(rc, T0)
+    zero = 100.0 + tr.LIGHTS_AFTER_MESSAGE_SEC
+    assert timeline["code"].tolist() == ["1", "4", "5", "1"]
+    assert timeline["t_sec"].tolist()[2:] == pytest.approx([1001.0 - zero, 2500.0 - zero])
+    assert tr.is_red_flag("RED FLAG", "RED") and tr.is_red_flag("RED FLAG - RACE SUSPENDED", "")
+    assert not tr.is_red_flag("CHEQUERED FLAG", "CHEQUERED") and not tr.is_red_flag("WAVED BLUE FLAG FOR CAR 20", "BLUE")
+
+
 def test_a_lap_that_would_end_before_it_starts_has_no_end():
     """Netherlands 2026, LIN: a 32-minute lap, a lap without a time, then a lap stamped 10 ms too early."""
     lag, zero = tr.LATER_LAP_LAG_SEC, 100.0 + tr.LIGHTS_AFTER_MESSAGE_SEC
