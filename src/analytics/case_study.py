@@ -16,7 +16,7 @@ never seen in training (2025 and 2026 are locked: evaluate.LOCKED_SEASONS).
 from __future__ import annotations
 
 import argparse
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -71,16 +71,19 @@ def gap_at_line(laps: pd.DataFrame, a: str, b: str, without_pit_laps: bool = Tru
     return gap.rename("gap_sec")
 
 
-def margin_at_flag(laps: pd.DataFrame, a: str, b: str) -> Optional[float]:
-    """How far a finished ahead of b on the race's last lap, in seconds (negative: b ahead), from all laps, pit laps
-    included (a red-flag finish ends on in- and out-laps: Australia 2023). The last lap is the last one any car
-    completed: Silver also holds the lap begun after the flag, never finished. None unless both completed it."""
-    finished = laps[laps["lap_end_sec"].notna()]
-    if finished.empty:
+def margin_at_flag(laps: pd.DataFrame, a: str, b: str, finished: Dict[str, int]) -> Union[float, str, None]:
+    """How far a finished ahead of b. `finished`: laps completed by each car that took the flag (the official
+    classification; a retired car is not in it). Same number of laps: the gap at the line on that lap, in seconds
+    (negative: b ahead), pit laps included (a red-flag finish ends on in- and out-laps: Australia 2023). Different:
+    '+N lap(s)' for the car with more laps, as a's lead ('-N lap(s)' if b had more). Either retired: None. Each car's
+    OWN last lap: two lapped cars finish on lap 69 while the winner finishes lap 70 (Hungary 2024, SAR and BOT)."""
+    if a not in finished or b not in finished:
         return None
+    down = finished[a] - finished[b]
+    if down:
+        return f"{'+' if down > 0 else '-'}{abs(down)} lap{'s' if abs(down) > 1 else ''}"
     gap = gap_at_line(laps, a, b, without_pit_laps=False)
-    final = int(finished["lap_number"].max())
-    return float(gap[final]) if final in gap.index else None
+    return float(gap[finished[a]]) if finished[a] in gap.index else None
 
 
 def laps_given_away(laps: pd.DataFrame, driver: str, threshold: float = GIVE_AWAY_SEC,
@@ -170,9 +173,11 @@ def facts(season: int = CASE[0], round_number: int = CASE[1], pair: Tuple[str, s
     for lead, who, other in ((gap.max() if len(gap) else np.nan, a, b), (-gap.min() if len(gap) else np.nan, b, a)):
         if lead > 0:                                   # only a driver who led at some point has a largest lead
             add("pair", f"largest lead of {who} over {other} at the line (pit laps left out), s", float(lead), "Silver lap ends")
-    margin = margin_at_flag(laps, a, b)
+    finished = dict(zip(top.loc[top["finished"].astype(bool), "driver_code"],
+                        top.loc[top["finished"].astype(bool), "laps"].astype(int)))
+    margin = margin_at_flag(laps, a, b, finished)
     if margin is not None:
-        add("pair", f"{a}'s margin over {b} on the last lap, s", margin, "Silver lap ends")
+        add("pair", f"{a}'s margin over {b} at the flag, s (or laps)", margin, "Silver lap ends, results")
     mistakes = _report("corner_mistakes", season, round_number, root)
     for driver in pair:
         for _, lap in laps_given_away(laps, driver).iterrows():

@@ -223,31 +223,17 @@ def report_pits(seasons: Sequence[int], root: lake.PathLike) -> None:
 
 NEIGHBOUR_LAPS = 3            # a lap's neighbours: the same driver's laps up to this far either side ...
 MIN_NEIGHBOURS = 3            # ... clean, not deleted, same stint; at least this many, else no gain measured
-TIME_MATCH_SEC = 0.0015       # the deleted TIME in the message equals the lap's official time (ms rounding)
 AGE_BINS = [0, 5, 10, 20, 100]
 AGE_LABELS = ["1-5", "6-10", "11-20", "21+"]
 LAP_INFO = ["lap_number", "stint", "tyre_life", "compound", "lap_time_sec", "is_clean_lap", "is_deleted", "team"]
 
 
 def offence_laps(offences: pd.DataFrame, laps: pd.DataFrame) -> pd.DataFrame:
-    """Each offence with the lap whose time was deleted: the driver's lap whose official time equals the deleted
-    TIME (how = 'time'); else the lap named in the message ('message'); else unknown (lap nan). With NEXT LAP the
-    message's lap is already the deleted one: Albon, Britain 2024, 'TIME 1:43.075 ... LAP 36 (NEXT LAP)' is lap 36's
-    time."""
-    lap_numbers, how = [], []
-    for o in offences.itertuples(index=False):
-        mine = laps[laps["driver_code"] == o.driver_code]
-        hit = mine[(mine["lap_time_sec"] - o.deleted_time_sec).abs() <= TIME_MATCH_SEC] if np.isfinite(
-            o.deleted_time_sec) else mine.iloc[0:0]
-        if len(hit) == 1:
-            lap_numbers.append(float(hit["lap_number"].iloc[0]))
-            how.append("time")
-        elif np.isfinite(o.message_lap):
-            lap_numbers.append(o.message_lap)
-            how.append("message")
-        else:
-            lap_numbers.append(np.nan)
-            how.append("unknown")
+    """Each offence with the lap whose time was deleted, placed by the translation's own rule
+    (`openf1_translate.offence_lap_numbers`: the lap with the deleted TIME, else the lap in the message, else
+    unknown), so Silver's is_deleted and this report agree lap for lap."""
+    from src.pipeline.openf1_translate import offence_lap_numbers
+    lap_numbers, how = offence_lap_numbers(offences, laps, who="driver_code")
     out = offences.assign(lap_number=lap_numbers, matched_by=how)
     info = laps[["driver_code"] + LAP_INFO].astype({"lap_number": float})
     return out.merge(info, on=["driver_code", "lap_number"], how="left")

@@ -68,16 +68,21 @@ def _lap(driver, n, end, in_lap=False, out_lap=False):
     return {"driver_code": driver, "lap_number": n, "lap_end_sec": end, "is_in_lap": in_lap, "is_out_lap": out_lap}
 
 
-def test_the_margin_on_the_last_lap_keeps_pit_laps_and_needs_both_cars():
+def test_the_margin_at_the_flag_is_on_each_cars_own_last_lap():
     """Australia 2023's shape: the race ends on in- and out-laps after a red flag, and Silver holds the lap begun after
-    the flag with no end. The margin is the last lap both completed, pit laps or not; a retired car has none."""
-    laps = pd.DataFrame([_lap("AAA", 1, 100.0), _lap("BBB", 1, 105.0),
+    the flag with no end. The margin is the gap on the last lap the two cars completed, pit laps or not; two LAPPED
+    cars are compared on their own last lap (not the winner's), a car a lap down is '+1 lap', a retired car has none."""
+    laps = pd.DataFrame([_lap("AAA", 1, 100.0), _lap("BBB", 1, 105.0), _lap("CCC", 1, 110.0), _lap("DDD", 1, 112.5),
                          _lap("AAA", 2, 200.0, in_lap=True), _lap("BBB", 2, 200.2, in_lap=True),
+                         _lap("CCC", 2, 215.0), _lap("DDD", 2, 218.0),
                          _lap("AAA", 3, 300.0, out_lap=True), _lap("BBB", 3, 300.157, out_lap=True),
-                         _lap("AAA", 4, None), _lap("BBB", 4, None)])
-    assert cs.margin_at_flag(laps, "AAA", "BBB") == pytest.approx(0.157)       # not lap 1's 5 s
-    retired = laps[~((laps["driver_code"] == "BBB") & (laps["lap_number"] >= 3))]
-    assert cs.margin_at_flag(retired, "AAA", "BBB") is None
+                         _lap("AAA", 4, None), _lap("BBB", 4, None), _lap("CCC", 3, None)])
+    finished = {"AAA": 3, "BBB": 3, "CCC": 2, "DDD": 2}
+    assert cs.margin_at_flag(laps, "AAA", "BBB", finished) == pytest.approx(0.157)    # not lap 1's 5 s
+    assert cs.margin_at_flag(laps, "CCC", "DDD", finished) == pytest.approx(3.0)      # both lapped: their lap 2
+    assert cs.margin_at_flag(laps, "AAA", "CCC", finished) == "+1 lap"
+    assert cs.margin_at_flag(laps, "CCC", "AAA", finished) == "-1 lap"
+    assert cs.margin_at_flag(laps, "AAA", "BBB", {"AAA": 3}) is None                  # BBB retired
 
 
 def test_the_facts_with_the_reports_present(hungary_lake):
@@ -103,7 +108,7 @@ def test_the_facts_with_the_reports_present(hungary_lake):
     assert value("undercuts that worked") == "unknown"
     assert value("NOR stop on lap 45") == "unknown / 2.2"
     assert value("tyres on lap 45") == "NOR HARD 29 laps old -> MEDIUM; PIA HARD 28 laps old (-> MEDIUM on lap 47)"
-    assert 1.5 < value("PIA's margin over NOR on the last lap") < 2.5
+    assert 1.5 < value("PIA's margin over NOR at the flag") < 2.5
     assert not table["value"].map(lambda v: isinstance(v, float) and pd.isna(v)).any()
     leader = cs.facts(*HUNGARY, ("PIA", "SAR"), hungary_lake, model=False)    # SAR never ahead of PIA
     assert not leader["quantity"].str.contains("largest lead of SAR").any()

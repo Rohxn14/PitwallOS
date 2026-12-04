@@ -367,6 +367,32 @@ def test_qatar_through_the_cleaner_stops_tyres_and_deleted_laps(qatar):
     assert silver["air_temp_c"].notna().mean() > 0.99
 
 
+def test_qatar_every_deletion_shape_reaches_silver(qatar):
+    """Golden: Qatar 2024 has 18 track-limits deletions (FastF1 had 18). Three say 'TIME t DELETED ... (NEXT LAP)' and
+    name no lap: the old reader missed them, the lap whose official time is t is the one deleted (PIA 17, GAS 45, LAW
+    52). An unfinished lap's status is unknown (null), never an empty string that reads as 'no codes'."""
+    tables, t = qatar
+    silver, _ = cleaner.clean_laps(t.laps, t.weather, *QATAR, "R", pit_stops=t.pit_stops)
+    deleted = silver[silver["is_deleted"].astype(bool)]
+    assert len(deleted) == 18
+    found = set(zip(deleted["driver_code"], deleted["lap_number"]))
+    assert {("PIA", 17), ("GAS", 45), ("LAW", 52)} <= found
+    assert len(tr.deleted_laps(tables["race_control"])) == 15                     # the old reader alone
+    unfinished = silver["lap_end_sec"].isna()
+    assert unfinished.any() and silver.loc[unfinished, "track_status"].isna().all()
+    assert not (silver["track_status"] == "").any()
+    assert not silver.loc[unfinished, "is_green"].any()                          # unknown is not green
+
+
+def test_a_deletion_is_placed_by_its_time_then_by_its_message_lap():
+    laps = pd.DataFrame({"driver_number": [4, 4, 4], "lap_number": [10, 11, 12], "lap_time_sec": [90.1, 91.234, 90.2]})
+    offences = pd.DataFrame({"driver_number": [4, 4, 4, 4], "deleted_time_sec": [91.234, np.nan, 99.0, 91.234],
+                             "message_lap": [np.nan, 12.0, np.nan, 12.0]})
+    numbers, how = tr.offence_lap_numbers(offences, laps)
+    assert numbers[:2] == [11.0, 12.0] and np.isnan(numbers[2]) and how[:3] == ["time", "message", "unknown"]
+    assert numbers[3] == 11.0 and how[3] == "time"         # the time names the lap even when the message says another
+
+
 def test_qatar_the_classification(qatar):
     result = race_overview.classification(qatar[1].results)
     assert result.iloc[0][["driver_code", "grid", "result", "points"]].tolist() == ["VER", 2, "1:31:05.323", 25.0]

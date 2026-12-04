@@ -110,7 +110,8 @@ def clean_laps(laps: pd.DataFrame, weather: pd.DataFrame,
     report["dropped_duplicates"] = int(dup.sum())
     df = df[~dup]
 
-    status = df["TrackStatus"].astype("string").fillna("")
+    known_status = df["TrackStatus"].astype("string")      # null when the lap has no end: unknown, not "no codes"
+    status = known_status.fillna("")                          # for the flags: an unknown status is not green
     compound = _compound(df["Compound"])
     lap_number = df["LapNumber"].astype("int64")
 
@@ -134,7 +135,7 @@ def clean_laps(laps: pd.DataFrame, weather: pd.DataFrame,
         "lap_end_sec": _seconds(df["Time"]),
         "pit_in_sec": _seconds(df["PitInTime"]),
         "pit_out_sec": _seconds(df["PitOutTime"]),
-        "track_status": status,
+        "track_status": known_status,
     })
 
     # --- flags: what kind of lap was this? ---
