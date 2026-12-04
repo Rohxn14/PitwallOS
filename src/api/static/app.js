@@ -36,6 +36,7 @@ async function start() {
       group.append(option);
     }
     select.addEventListener("change", () => showRace(select.value));
+    $("with-pit").addEventListener("change", () => { if (state.laps.length) draw(); });
     const wanted = new URLSearchParams(location.search).get("race");
     if (wanted && races.some((r) => `${r.season}/${r.round}` === wanted)) select.value = wanted;
     else if (races.length) select.value = `${races[races.length - 1].season}/${races[races.length - 1].round}`;
@@ -106,21 +107,22 @@ function refreshButtons() {
 }
 
 function draw() {
-  const box = $("chart"), legend = $("legend"), table = $("lap-table");
+  const box = $("chart"), legend = $("legend"), table = $("lap-table"), withPit = $("with-pit").checked;
   box.replaceChildren(); legend.replaceChildren(); table.replaceChildren();
   const series = [...state.picked].map(([driver, slot]) => {
     const rows = state.laps.filter((l) => l.driver_code === driver);
     return { driver, slot, rows: new Map(rows.map((l) => [l.lap_number, l])),
-             points: rows.filter((l) => l.is_clean_lap && l.lap_time_sec != null).map((l) => [l.lap_number, l.lap_time_sec]) };
+             points: rows.filter((l) => (l.is_clean_lap && l.lap_time_sec != null) || (withPit && M.isPitLap(l)))
+                         .map((l) => [l.lap_number, l.lap_time_sec, !l.is_clean_lap && M.isPitLap(l)]) };   // [lap, time, a pit lap]
   });
   const all = series.flatMap((s) => s.points);
   if (!all.length) { box.append(el("p", "No clean laps for the drivers picked.", "dim")); return; }
   for (const s of series) { const item = el("span"); item.append(dot(s.slot), s.driver); legend.append(item); }
 
   const W = 1000, H = 380, pad = { l: 72, r: 56, t: 12, b: 32 };
-  const laps = all.map((p) => p[0]), times = all.map((p) => p[1]).sort((a, b) => a - b);
+  const laps = all.map((p) => p[0]), times = all.filter((p) => !p[2]).map((p) => p[1]).sort((a, b) => a - b);
   const x0 = Math.min(...laps), x1 = Math.max(...laps);
-  const [y0, y1] = M.yRange(times);
+  const [y0, y1] = M.yRange(times, all.filter((p) => p[2]).map((p) => p[1]));
   const X = (lap) => pad.l + (lap - x0) / Math.max(1, x1 - x0) * (W - pad.l - pad.r);
   const Y = (t) => pad.t + (Math.min(t, y1) - y0) / (y1 - y0) * (H - pad.t - pad.b);   // clipped laps on the bottom edge
   const chart = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Lap times of ${series.map((s) => s.driver).join(", ")}; the same laps are in the table below the chart` });
@@ -146,6 +148,8 @@ function draw() {
       else chart.append(svg("path", { d: run.map(([lap, t], i) => `${i ? "L" : "M"}${X(lap).toFixed(1)},${Y(t).toFixed(1)}`).join(" "),
                                       class: "line", stroke: colour(s.slot) }));
     }
+    for (const [lap, t, pit] of s.points)                              // pit-stop laps marked, ringed by the surface
+      if (pit) chart.append(svg("circle", { cx: X(lap), cy: Y(t), r: 4, fill: colour(s.slot), class: "pit-mark" }));
     const last = s.points[s.points.length - 1];
     if (last) ends.push({ driver: s.driver, x: X(last[0]) + 8, y: Y(last[1]) + 4 });
   }
@@ -164,7 +168,7 @@ function draw() {
     for (const s of series) {
       const point = s.points.find((p) => p[0] === lap);
       const line = el("div");
-      line.append(dot(s.slot), ` ${s.driver} ${point ? clock(point[1]) : M.whyLeftOut(s.rows.get(lap))}`);
+      line.append(dot(s.slot), ` ${s.driver} ${point ? clock(point[1]) + (point[2] ? ` (${M.whyLeftOut(s.rows.get(lap))})` : "") : M.whyLeftOut(s.rows.get(lap))}`);
       tip.append(line);
     }
     tip.hidden = false;
@@ -174,7 +178,7 @@ function draw() {
   hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); tip.hidden = true; });
   chart.append(hit);
   box.append(chart, tip);
-  const clipped = times.filter((t) => t > y1).length;
+  const clipped = all.filter((p) => p[1] > y1).length;                // clean and pit laps alike
   if (clipped) box.append(el("p", `${clipped} slow ${clipped === 1 ? "lap" : "laps"} drawn at the bottom edge (beyond ${clock(y1)}).`, "dim"));
 
   // the same laps as a table: readable without a mouse or without colour
@@ -182,7 +186,7 @@ function draw() {
   const rows = el("tbody");
   for (let lap = x0; lap <= x1; lap++) {
     const row = el("tr"); row.append(el("td", lap, "num"));
-    for (const s of series) { const p = s.points.find((q) => q[0] === lap); row.append(el("td", p ? clock(p[1]) : M.whyLeftOut(s.rows.get(lap)), p ? "num" : "dim")); }
+    for (const s of series) { const p = s.points.find((q) => q[0] === lap); row.append(el("td", p ? clock(p[1]) + (p[2] ? " (pit)" : "") : M.whyLeftOut(s.rows.get(lap)), p ? "num" : "dim")); }
     rows.append(row);
   }
   const thead = el("thead"); thead.append(head);

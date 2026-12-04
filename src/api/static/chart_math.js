@@ -11,14 +11,26 @@
     return null;
   }
 
-  // [low, high] of the time axis from lap times sorted fastest first: 0.3 s above the fastest lap, 0.5 s past the
-  // 98th percentile, so one safety-car lap does not squeeze every race lap into a flat line. Slower laps are clipped.
-  function yRange(sorted) {
-    return [sorted[0] - 0.3, sorted[Math.floor(0.98 * (sorted.length - 1))] + 0.5];
+  // [low, high] of the time axis from clean lap times sorted fastest first: 0.3 s above the fastest lap, 0.5 s past
+  // the 98th percentile, so one odd slow lap does not squeeze every race lap into a flat line (slower clean laps are
+  // clipped). `pit` = pit-stop lap times on the chart: the axis reaches them up to PIT_CAP x the fastest lap. A lap
+  // through the pits under a red flag carries the whole stoppage (2,625 s: VER, Dutch GP 2023, lap 65) and would
+  // squeeze the race into a line; those are clipped onto the bottom edge like any other slow lap.
+  const PIT_CAP = 2;
+  function yRange(sorted, pit = []) {
+    const fastest = Math.min(sorted.length ? sorted[0] : Infinity, ...pit);
+    const slowPit = Math.min(Math.max(-Infinity, ...pit), PIT_CAP * fastest);
+    const high = Math.max(sorted.length ? sorted[Math.floor(0.98 * (sorted.length - 1))] : -Infinity, slowPit) + 0.5;
+    return [fastest - 0.3, high];
+  }
+
+  // A pit-stop lap the chart may draw: into or out of the pit lane, with a time, not lap 1.
+  function isPitLap(lap) {
+    return Boolean(lap && (lap.is_in_lap || lap.is_out_lap) && lap.lap_time_sec != null && lap.lap_number !== 1);
   }
 
   // Seconds between gridlines: about 4-12 lines whatever the range.
-  function timeStep(range) { return range > 20 ? 5 : range > 6 ? 2 : range > 3 ? 1 : 0.5; }
+  function timeStep(range) { return range > 100 ? 20 : range > 50 ? 10 : range > 20 ? 5 : range > 6 ? 2 : range > 3 ? 1 : 0.5; }
 
   function ticks(low, high, step) {
     const out = [];
@@ -47,18 +59,17 @@
 
   // Why a lap is not on the chart, in plain words, from its Silver flags (track status codes: 4 safety car,
   // 5 red flag, 6 / 7 virtual safety car, 2 yellow).
+  // A lap both into and out of the pits went through the lane (a drive-through, or the red-flag hold). The pit reason
+  // and the flag reason are both given: "pit out-lap, red flag".
   function whyLeftOut(lap) {
     if (!lap) return "no lap";
     if (lap.lap_time_sec == null) return "no lap time";
-    if (lap.is_in_lap) return "pit in-lap";
-    if (lap.is_out_lap) return "pit out-lap";
-    if (lap.lap_number === 1) return "first lap";
+    const pit = lap.is_in_lap && lap.is_out_lap ? "through the pit lane" : lap.is_in_lap ? "pit in-lap" : lap.is_out_lap ? "pit out-lap" : null;
     const status = String(lap.track_status ?? "");
-    if (status.includes("5")) return "red flag";
-    if (status.includes("4")) return "safety car";
-    if (status.includes("6") || status.includes("7")) return "virtual safety car";
-    if (status.includes("2")) return "yellow flag";
-    return "not a clean lap";
+    const flag = status.includes("5") ? "red flag" : status.includes("4") ? "safety car"
+      : status.includes("6") || status.includes("7") ? "virtual safety car" : status.includes("2") ? "yellow flag" : null;
+    const reasons = [pit, lap.lap_number === 1 ? "first lap" : null, flag].filter(Boolean);
+    return reasons.length ? reasons.join(", ") : "not a clean lap";
   }
 
   // Label heights (same order as given) at least `gap` apart and inside [top, bottom]: pushed down first, then up
@@ -79,7 +90,7 @@
     return Math.min(last, Math.max(first, Math.round(first + share * (last - first))));
   }
 
-  const api = { SLOT_COUNT, freeSlot, yRange, timeStep, ticks, runs, bridges, whyLeftOut, spreadLabels, lapAt };
+  const api = { SLOT_COUNT, PIT_CAP, freeSlot, yRange, isPitLap, timeStep, ticks, runs, bridges, whyLeftOut, spreadLabels, lapAt };
   root.ChartMath = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
