@@ -75,6 +75,8 @@ from src.pipeline import lake
 
 DEVELOPMENT_SEASONS = (2023, 2024)
 TEST_SEASONS = (2025,)
+NEW_ERA_SEASONS = (2026,)       # Phase 5.7's one-time test (new cars and rules): locked like the test seasons
+LOCKED_SEASONS = TEST_SEASONS + NEW_ERA_SEASONS
 N_FOLDS = 5                     # cross-validation: 46 races -> 5 folds of 9 or 10 races
 BOOTSTRAP_SAMPLES = 2000
 BOOTSTRAP_SEED = 2026           # fixed, so every run prints the same intervals
@@ -202,7 +204,7 @@ def load_laps(seasons: Iterable[int] = DEVELOPMENT_SEASONS, root: str = lake.DEF
     The test seasons are refused unless open_test_set=True, which is done once, at the very end.
     """
     seasons = sorted({int(s) for s in seasons})
-    locked = [s for s in seasons if s in TEST_SEASONS]
+    locked = [s for s in seasons if s in LOCKED_SEASONS]
     if locked and not open_test_set:
         raise SeasonLocked(f"Season {locked} holds the test races: locked until the ladder is finished. "
                            f"Develop on {list(DEVELOPMENT_SEASONS)}.")
