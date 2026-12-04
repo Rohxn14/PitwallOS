@@ -140,7 +140,8 @@ def summary(races: pd.DataFrame, phases: Sequence[Tuple[int, int]] = PHASES) -> 
     rows = []
     for rung in races["rung"].unique():
         rows.append(penalty(races, rung))
-        rows.extend(penalty(races, rung, first, last) for first, last in phases)
+        rows.extend(penalty(races, rung, first, last) for first, last in phases
+                    if races["race_index"].between(first, last).any())      # a short season has no late phase
     return pd.DataFrame(rows)
 
 
