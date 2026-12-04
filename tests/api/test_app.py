@@ -8,6 +8,7 @@ but a 404. Read-only: other methods are refused and no file of the lake changes.
 """
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -83,6 +84,38 @@ def test_refusals(client, url, status):
     assert response.status_code == status
     if status == 404:
         assert "not in the lake" in response.json()["detail"] or "No driver" in response.json()["detail"]
+
+
+@pytest.fixture
+def damaged(openf1_qatar_lake, tmp_path):
+    """A copy of the lake to break on purpose."""
+    root = tmp_path / "lake"
+    shutil.copytree(openf1_qatar_lake, root)
+    return str(root)
+
+
+def test_a_race_being_built_is_not_served_anywhere(damaged):
+    # Silver laps written, Bronze manifest not yet (it is written last)
+    (lake.session_dir(lake.BRONZE, *QATAR, "R", damaged) / lake.MANIFEST_NAME).unlink()
+    c = TestClient(api.create_app(damaged))
+    assert c.get("/races").json() == [] and c.get("/health").json()["races"] == 0
+    assert c.get("/races/2024/23").status_code == 404 and c.get("/races/2024/23/laps").status_code == 404
+
+
+def test_a_listed_race_with_a_missing_table_says_rebuild(damaged):
+    lake.results_path(*QATAR, "R", damaged).unlink()
+    c = TestClient(api.create_app(damaged))
+    response = c.get("/races/2024/23")
+    assert response.status_code == 503 and "--season 2024 --rounds 23 --rebuild" in response.json()["detail"]
+    assert damaged not in response.text and "parquet" not in response.text          # no path of this computer
+    assert c.get("/races/2024/23/laps").status_code == 200                           # the laps are still there
+
+
+def test_silver_laps_older_than_the_contract_say_which_columns(damaged):
+    path = lake.table_path(lake.SILVER, "laps", *QATAR, "R", damaged)
+    lake.write_table(lake.read_table(path).drop(columns=["pit_stop_time_sec", "stint"]), path)
+    response = TestClient(api.create_app(damaged)).get("/races/2024/23/laps")
+    assert response.status_code == 503 and "lack stint, pit_stop_time_sec" in response.json()["detail"]
 
 
 def test_read_only(client, openf1_qatar_lake):

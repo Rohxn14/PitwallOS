@@ -17,7 +17,9 @@ Rules kept:
 - Read-only: no endpoint writes anything.
 - Paths only through lake.py, and only from whole numbers (season, round): no text from a request ever becomes part of
   a file path.
-- Unknown race: 404 with the reason. A season or round that is not a whole number: 422 (FastAPI checks the types).
+- A race is served when its Bronze manifest and Silver laps exist (is_ready): /health, /races and every address agree.
+- Unknown race: 404. A listed race with a missing or outdated table: 503 naming the rebuild command (never a path).
+  A season or round that is not a whole number: 422 (FastAPI checks the types).
 - The answer's shape is a contract: LAP_COLUMNS are fixed and tested, like the lake's own contracts.
 - It listens on 127.0.0.1 (this computer only) unless told otherwise.
 """
@@ -29,6 +31,7 @@ import json
 from typing import Any, Dict, List, Optional, Sequence
 
 import pandas as pd
+import pyarrow.parquet as pq
 from fastapi import FastAPI, HTTPException, Query
 
 from src.analytics import race_overview
@@ -48,12 +51,35 @@ def records(table: pd.DataFrame) -> List[Dict[str, Any]]:
     return json.loads(table.to_json(orient="records", date_format="iso"))
 
 
+def is_ready(season: int, round_number: int, root: str) -> bool:
+    """A race the API serves: its Bronze manifest (written LAST, so a race being built is not ready) and its Silver
+    laps exist. The same test as the Analyze window's (race_overview.LakeStatus.ready), without sizing folders."""
+    manifest = lake.session_dir(lake.BRONZE, season, round_number, SESSION, root) / lake.MANIFEST_NAME
+    return manifest.exists() and lake.table_path(lake.SILVER, "laps", season, round_number, SESSION, root).exists()
+
+
+def ready_races(root: str) -> List[tuple]:
+    """(season, round) of every race the API serves, in calendar order: /health, /races and each race agree."""
+    return [race for race in lake.list_races(lake.SILVER, "laps", root, SESSION) if is_ready(*race, root)]
+
+
+def not_in_lake(season: int, round_number: int) -> HTTPException:
+    return HTTPException(status_code=404, detail=f"{season} round {round_number} is not in the lake.")
+
+
+def needs_rebuild(season: int, round_number: int, what: str) -> HTTPException:
+    """A listed race whose tables are missing or older than the API: 503 with what to run. Never the exception's
+    own text (it holds this computer's paths)."""
+    return HTTPException(status_code=503, detail=f"{season} round {round_number}: {what}. Rebuild it: python -m "
+                                                 f"src.pipeline.backfill --season {season} --rounds {round_number} --rebuild")
+
+
 def race_list(root: str) -> List[Dict[str, Any]]:
-    """Every race (main race, Silver laps built) in calendar order, with what its manifest says. Reads only the
-    manifest and Silver's total-laps tag: race_overview.lake_status also sizes every folder on disk (2.1 s for 90
-    races, measured), for numbers this list does not show."""
+    """Every race the API serves (ready_races), with what its manifest says. Reads only the manifest and Silver's
+    total-laps tag: race_overview.lake_status also sizes every folder on disk (2.1 s for 90 races, measured), for
+    numbers this list does not show."""
     rows = []
-    for season, round_number in lake.list_races(lake.SILVER, "laps", root, SESSION):
+    for season, round_number in ready_races(root):
         manifest = lake.read_manifest(season, round_number, SESSION, root)
         total = manifest.get("total_laps")
         if total is None:                       # a Bronze from OpenF1 has no race distance: Silver has it
@@ -68,10 +94,23 @@ def race_list(root: str) -> List[Dict[str, Any]]:
 
 
 def _overview(season: int, round_number: int, root: str) -> race_overview.RaceOverview:
+    if not is_ready(season, round_number, root):
+        raise not_in_lake(season, round_number)
     try:
         return race_overview.load_overview(season, round_number, SESSION, root)
     except FileNotFoundError:
-        raise HTTPException(status_code=404, detail=f"{season} round {round_number} is not in the lake.")
+        raise needs_rebuild(season, round_number, "a table the overview reads is missing (Silver results?)")
+
+
+def _laps(season: int, round_number: int, root: str) -> pd.DataFrame:
+    """The race's laps, LAP_COLUMNS only; a Silver older than the contract is named, not a crash."""
+    if not is_ready(season, round_number, root):
+        raise not_in_lake(season, round_number)
+    path = lake.table_path(lake.SILVER, "laps", season, round_number, SESSION, root)
+    missing = [c for c in LAP_COLUMNS if c not in pq.read_schema(path).names]
+    if missing:
+        raise needs_rebuild(season, round_number, f"its Silver laps lack {', '.join(missing)}")
+    return lake.read_table(path, columns=LAP_COLUMNS)
 
 
 def create_app(root: str = lake.DEFAULT_LAKE_ROOT) -> FastAPI:
@@ -81,7 +120,7 @@ def create_app(root: str = lake.DEFAULT_LAKE_ROOT) -> FastAPI:
 
     @app.get("/health")
     def health() -> Dict[str, Any]:
-        return {"status": "ok", "races": len(lake.list_races(lake.SILVER, "laps", root, SESSION))}
+        return {"status": "ok", "races": len(ready_races(root))}
 
     @app.get("/races")
     def races() -> List[Dict[str, Any]]:
@@ -99,10 +138,7 @@ def create_app(root: str = lake.DEFAULT_LAKE_ROOT) -> FastAPI:
     @app.get("/races/{season}/{round_number}/laps")
     def laps(season: int, round_number: int,
              driver: Optional[str] = Query(None, description="a driver code, e.g. PIA")) -> List[Dict[str, Any]]:
-        path = lake.table_path(lake.SILVER, "laps", season, round_number, SESSION, root)
-        if not path.exists():
-            raise HTTPException(status_code=404, detail=f"{season} round {round_number} is not in the lake.")
-        table = lake.read_table(path, columns=LAP_COLUMNS)
+        table = _laps(season, round_number, root)
         if driver is not None:
             table = table[table["driver_code"] == driver.upper()]
             if table.empty:

@@ -1,6 +1,6 @@
 # Testing
 
-The project uses `pytest`. The suite needs no data lake, no network and no display: GitHub runs it on Python 3.10, 3.11
+The project uses `pytest`. The suite needs no data lake, no network and no display: GitHub runs it on Python 3.11
 and 3.12 on every push to `main` and on every pull request.
 
     python -m pip install -r requirements-dev.txt
