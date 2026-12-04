@@ -198,6 +198,12 @@ def test_chart_math():
           slot_after_toggle: M.freeSlot(new Set([0, 2, 3])), slot_full: M.freeSlot(new Set([0, 1, 2, 3])),
           runs: runs.map(r => r.map(p => p[0])), bridges: M.bridges(runs).map(([a, b]) => [a[0], b[0]]),
           range_with_pit: M.yRange([81, 82, 83], [86.5, 101.8]), pit_only: M.yRange([], [101.8]),
+          red_flag: (() => {{ const [lo, hi] = M.yRange([72.0, 73.1, 74.0], [93.2, 2625.5]);
+                             return {{range: [lo, hi], gridlines: M.ticks(lo, hi, M.timeStep(hi - lo)).length}}; }})(),
+          wide_gridlines: M.ticks(80, 160, M.timeStep(80)).length,
+          why_flags: [M.whyLeftOut({{lap_time_sec: 2625.5, lap_number: 65, is_out_lap: true, track_status: "15"}}),
+                      M.whyLeftOut({{lap_time_sec: 400, lap_number: 64, is_in_lap: true, is_out_lap: true}}),
+                      M.whyLeftOut({{lap_time_sec: 190, lap_number: 1, track_status: "4"}})],
           pit_laps: [M.isPitLap({{lap_number: 18, lap_time_sec: 101.8, is_out_lap: true}}),
                      M.isPitLap({{lap_number: 17, lap_time_sec: 86.5, is_in_lap: true}}),
                      M.isPitLap({{lap_number: 9, lap_time_sec: 83, is_in_lap: false, is_out_lap: false}}),
@@ -223,6 +229,10 @@ def test_chart_math():
     assert out["range_with_pit"] == pytest.approx([80.7, 102.3])            # the slowest out-lap is never clipped
     assert out["pit_only"] == pytest.approx([101.5, 102.3])                  # a driver with only pit laps still drawn
     assert out["pit_laps"] == [True, True, False, False, False]              # not lap 1, not without a time
+    # the review's case, Dutch GP 2023: VER's out-lap after the red flag took 2,625.5 s (the whole stoppage)
+    assert out["red_flag"]["range"] == pytest.approx([71.7, 144.5])          # capped at 2 x the fastest lap
+    assert out["red_flag"]["gridlines"] <= 12 and out["wide_gridlines"] <= 12
+    assert out["why_flags"] == ["pit out-lap, red flag", "through the pit lane", "first lap, safety car"]
     assert out["ticks_44s"] <= 10
     labels = out["labels"]                                                   # the review's case: 388 was off the chart
     assert all(22 <= y <= 344 for y in labels)

@@ -113,7 +113,7 @@ function draw() {
     const rows = state.laps.filter((l) => l.driver_code === driver);
     return { driver, slot, rows: new Map(rows.map((l) => [l.lap_number, l])),
              points: rows.filter((l) => (l.is_clean_lap && l.lap_time_sec != null) || (withPit && M.isPitLap(l)))
-                         .map((l) => [l.lap_number, l.lap_time_sec, !l.is_clean_lap]) };    // [lap, time, is a pit lap]
+                         .map((l) => [l.lap_number, l.lap_time_sec, !l.is_clean_lap && M.isPitLap(l)]) };   // [lap, time, a pit lap]
   });
   const all = series.flatMap((s) => s.points);
   if (!all.length) { box.append(el("p", "No clean laps for the drivers picked.", "dim")); return; }
@@ -178,7 +178,7 @@ function draw() {
   hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); tip.hidden = true; });
   chart.append(hit);
   box.append(chart, tip);
-  const clipped = times.filter((t) => t > y1).length;
+  const clipped = all.filter((p) => p[1] > y1).length;                // clean and pit laps alike
   if (clipped) box.append(el("p", `${clipped} slow ${clipped === 1 ? "lap" : "laps"} drawn at the bottom edge (beyond ${clock(y1)}).`, "dim"));
 
   // the same laps as a table: readable without a mouse or without colour
