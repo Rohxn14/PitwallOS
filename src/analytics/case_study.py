@@ -75,7 +75,9 @@ def margin_at_flag(laps: pd.DataFrame, a: str, b: str, finished: Dict[str, int])
     """How far a finished ahead of b. `finished`: laps completed by each car that took the flag (the official
     classification; a retired car is not in it). Same number of laps: the gap at the line on that lap, in seconds
     (negative: b ahead), pit laps included (a red-flag finish ends on in- and out-laps: Australia 2023). Different:
-    '+N lap(s)' for the car with more laps, as a's lead ('-N lap(s)' if b had more). Either retired: None. Each car's
+    '+N lap(s)' for the car with more laps, as a's lead ('-N lap(s)' if b had more). Either retired or disqualified,
+    or the last lap has no end in Silver (Monza 2023: 7 finishers): None. Where Silver and the classification disagree
+    on a car's laps (2026 round 9, SAI), the classification is the official word. Each car's
     OWN last lap: two lapped cars finish on lap 69 while the winner finishes lap 70 (Hungary 2024, SAR and BOT)."""
     if a not in finished or b not in finished:
         return None
@@ -173,8 +175,8 @@ def facts(season: int = CASE[0], round_number: int = CASE[1], pair: Tuple[str, s
     for lead, who, other in ((gap.max() if len(gap) else np.nan, a, b), (-gap.min() if len(gap) else np.nan, b, a)):
         if lead > 0:                                   # only a driver who led at some point has a largest lead
             add("pair", f"largest lead of {who} over {other} at the line (pit laps left out), s", float(lead), "Silver lap ends")
-    finished = dict(zip(top.loc[top["finished"].astype(bool), "driver_code"],
-                        top.loc[top["finished"].astype(bool), "laps"].astype(int)))
+    took_flag = top[top["finished"].astype(bool) & top["laps"].notna()]            # a finisher with no lap count: unknown
+    finished = dict(zip(took_flag["driver_code"], took_flag["laps"].astype(int)))
     margin = margin_at_flag(laps, a, b, finished)
     if margin is not None:
         add("pair", f"{a}'s margin over {b} at the flag, s (or laps)", margin, "Silver lap ends, results")

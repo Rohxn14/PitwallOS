@@ -69,6 +69,7 @@ GREEN, YELLOW, SC, RED, VSC, VSC_ENDING = "1", "2", "4", "5", "6", "7"
 SECTORS_TOLERANCE_SEC = 0.0035          # sectors and lap time are published to the millisecond
 POSITION_SLACK_SEC = 1.0                # a position change is stamped up to a second after the line
 TIME_MATCH_SEC = 0.0015                 # a deleted TIME in a message equals the lap's official time (ms rounding)
+BEFORE_LIGHTS_SEC = 60.0                # a race's own messages start before lights out; a deletion cannot
 DELETED = re.compile(r"CAR (\d+) \(\w+\) (?:LAP )?TIME ([\d:.]+) DELETED .* LAP (\d+)")
 # A deletion given back. Race Control's two real shapes (7 in 2023-26): 'CAR 44 (HAM) TIME 1:20.755 WILL BE REINSTATED'
 # (the same car and deleted time) and 'CAR 55 (SAI) LAP 1 WILL BE REINSTATED' (the same car and the message's lap).
@@ -411,14 +412,32 @@ def offence_lap_numbers(offences: pd.DataFrame, laps: pd.DataFrame, who: str = "
     return numbers, how
 
 
+def race_lights_out(tables: Dict[str, pd.DataFrame]) -> Tuple[pd.Timestamp, Dict[str, Any]]:
+    """Lights out of the race these tables hold, from its messages and laps, checked against the schedule."""
+    sessions = tables.get("sessions")
+    scheduled = utc(sessions["date_start"]).iloc[0] if sessions is not None and len(sessions) else None
+    return lights_out(tables["race_control"], tables["laps"], scheduled)
+
+
+def since_lights_out(race_control: pd.DataFrame, t0: pd.Timestamp) -> pd.DataFrame:
+    """Race Control's rows dated from BEFORE_LIGHTS_SEC before lights out on. OpenF1 sometimes files another session's
+    messages under the race: Mexico 2026's holds Saturday's, among them two of Gasly's deleted laps (2 and 3), which
+    landed on his race laps 2 and 3. Deletions are read from these rows only."""
+    return race_control[utc(race_control["date"]) >= t0 - pd.Timedelta(seconds=BEFORE_LIGHTS_SEC)]
+
+
 def all_deleted_laps(race_control: pd.DataFrame, laps: pd.DataFrame) -> Tuple[Dict[Tuple[int, int], str], int]:
     """{(car, lap): Race Control's message} for every lap deleted and not given back, and how many track-limits
     deletions could not be placed on a lap. Two readers, one answer: `deleted_laps` (the 'TIME t DELETED ... LAP n'
     shape, any reason) and every track-limits shape (`track_limit_offences`, placed by `offence_lap_numbers`): the
-    first alone missed 'LAP DELETED' (no time) and 'TIME t ... (NEXT LAP)', 126 deletions in 2023-26. `laps` holds
-    driver_number, lap_number, lap_time_sec."""
-    deleted = deleted_laps(race_control)
-    offences = track_limit_offences(race_control)
+    first alone missed 'LAP DELETED' (no time) and 'TIME t ... (NEXT LAP)': 117 laps in 2023-26 (126 messages,
+    some about the same lap or a lap OpenF1 does not have). A track-limits message is placed by the second rule only,
+    so it flags one lap even when its time and its lap disagree (Mexico 2026, PIA: time = lap 4, message 'LAP 5'; the
+    time wins). Ties (two laps within TIME_MATCH_SEC) fall back to the message's lap, else stay unplaced (Austria
+    2023: 4 NEXT LAP messages). `laps` holds driver_number, lap_number, lap_time_sec; `race_control` the race's own
+    rows (since_lights_out)."""
+    deleted = {k: m for k, m in deleted_laps(race_control).items() if not TRACK_LIMITS.match(m)}   # one message,
+    offences = track_limit_offences(race_control)                                                  # one lap
     standing = offences[~offences["reinstated"].astype(bool)]   # astype: an empty column is object
     numbers, _ = offence_lap_numbers(standing, laps)
     for car, lap, message in zip(standing["driver_number"], numbers, standing["message"]):
@@ -470,7 +489,7 @@ def lap_table(tables: Dict[str, pd.DataFrame], t0: pd.Timestamp) -> Tuple[pd.Dat
 
     timeline = status_timeline(tables["race_control"], t0)
     start, end = df["start_sec"].to_numpy(dtype=float), df["end_sec"].to_numpy(dtype=float)
-    deleted, unplaced = all_deleted_laps(tables["race_control"], df[["driver_number", "lap_number"]].assign(
+    deleted, unplaced = all_deleted_laps(since_lights_out(tables["race_control"], t0), df[["driver_number", "lap_number"]].assign(
         lap_time_sec=df["lap_duration"].astype(float)))
     keys = list(zip(df["driver_number"].astype(int), df["lap_number"].astype(int)))
     sectors = df[["duration_sector_1", "duration_sector_2", "duration_sector_3"]].astype(float)
@@ -590,9 +609,7 @@ def translate(tables: Dict[str, pd.DataFrame]) -> Translation:
     """OpenF1's small tables ({endpoint: rows}, see SMALL_TABLES; 'pit' may be missing) -> what Silver needs."""
     if tables["laps"].empty:
         raise TranslationError("OpenF1's lap table is empty")
-    sessions = tables.get("sessions")
-    scheduled = utc(sessions["date_start"]).iloc[0] if sessions is not None and len(sessions) else None
-    t0, clock = lights_out(tables["race_control"], tables["laps"], scheduled)
+    t0, clock = race_lights_out(tables)
     laps, report = lap_table(tables, t0)
     results = results_table(tables["session_result"], tables["drivers"], tables["position"])
     winner_laps = results["Laps"].max()

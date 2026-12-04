@@ -259,14 +259,15 @@ def neighbour_gain(laps: pd.DataFrame) -> pd.Series:
 def race_limits(year: int, round_number: int, root: lake.PathLike = lake.DEFAULT_LAKE_ROOT
                 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """(offences with their lap and gain, the race's clean laps with their gain and tyre age: the baseline)."""
-    from src.pipeline.openf1_translate import track_limit_offences     # the only module that knows OpenF1's wording
-    race_control = lake.read_table(lake.table_path(lake.BRONZE, lake.openf1_table("race_control"), year, round_number,
-                                                   "R", root))
-    sessions = lake.read_table(lake.table_path(lake.BRONZE, lake.openf1_table("sessions"), year, round_number, "R", root))
+    from src.pipeline import openf1_translate as tr                      # the only module that knows OpenF1's wording
+    bronze = {name: lake.read_table(lake.table_path(lake.BRONZE, lake.openf1_table(name), year, round_number, "R", root))
+              for name in ("race_control", "sessions", "laps")}
+    sessions = bronze["sessions"]
+    race_control = tr.since_lights_out(bronze["race_control"], tr.race_lights_out(bronze)[0])   # not Saturday's
     circuit = str(sessions["circuit_short_name"].iloc[0]) if "circuit_short_name" in sessions else ""
     laps = lake.read_table(lake.table_path(lake.SILVER, "laps", year, round_number, "R", root))
     laps = laps.assign(gain_sec=neighbour_gain(laps))
-    offences = offence_laps(track_limit_offences(race_control), laps)
+    offences = offence_laps(tr.track_limit_offences(race_control), laps)
     offences = offences.merge(laps[["driver_code", "lap_number", "gain_sec"]].astype({"lap_number": float}),
                               on=["driver_code", "lap_number"], how="left")
     clean = laps[laps["is_clean_lap"].astype(bool)][["driver_code", "team", "lap_number", "tyre_life", "gain_sec",
@@ -308,7 +309,7 @@ def report_limits(seasons: Sequence[int], root: lake.PathLike) -> None:
     report = offences
     offences = standing(offences)
     missed = offences["lap_number"].notna() & ~offences["is_deleted"].astype("boolean").fillna(False).astype(bool)
-    print(f"  not flagged is_deleted in Silver: {int(missed.sum())} (the translation reads only the main shape)")
+    print(f"  not flagged is_deleted in Silver: {int(missed.sum())} (laps OpenF1 does not have)")
     per_race = offences.groupby(["season", "round", "circuit"]).size()
     print("per race: median %.0f; most: %s" % (per_race.reindex(clean.groupby(["season", "round", "circuit"]).size().index,
                                                                 fill_value=0).median(),
