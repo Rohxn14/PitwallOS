@@ -13,3 +13,5 @@ requests>=2.31
 rich>=13
 scipy>=1.11
 lightgbm>=4.3
+fastapi>=0.165,<1
+uvicorn>=0.55

@@ -2,3 +2,4 @@
 
 pytest
 pytest-mock
+httpx2>=2.17         # FastAPI's test client (Phase 6.2)
