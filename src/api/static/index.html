@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PitwallOS</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/chart_math.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -21,9 +22,10 @@
       <p id="race-facts" class="dim"></p>
 
       <h3>Lap times</h3>
-      <p class="dim">Clean laps only (no pit, safety-car or first laps). Pick up to four drivers in the table.</p>
+      <p class="dim">Race laps only. Dashed: laps left out (pit stops, safety car, first lap): hover to see why. Pick up to four drivers in the table.</p>
       <div id="legend" class="legend"></div>
       <div id="chart" class="chart"></div>
+      <details><summary>The chart's laps as a table</summary><table id="lap-table"></table></details>
 
       <h3>Result</h3>
       <table id="result">

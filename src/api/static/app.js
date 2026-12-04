@@ -1,22 +1,25 @@
 // PitwallOS page (Phase 6.2 piece 2): reads the API on the same address and draws one race.
 // Every value from the data is written with textContent or as an SVG attribute, never as HTML.
+// The arithmetic (colour slots, ranges, ticks, label spreading) is in chart_math.js, tested with Node.
 "use strict";
 
-const SLOTS = ["--series-1", "--series-2", "--series-3", "--series-4"];   // at most four lines: colour by driver
+const M = window.ChartMath;
+const SLOTS = ["--series-1", "--series-2", "--series-3", "--series-4"];   // colour by driver, kept while picked
 const SVG = "http://www.w3.org/2000/svg";
-const state = { laps: [], picked: new Map() };                          // driver -> slot (kept while picked)
+const state = { laps: [], picked: new Map(), request: 0 };              // driver -> slot; request = the latest race asked
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
 const svg = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 const colour = (slot) => getComputedStyle(document.documentElement).getPropertyValue(SLOTS[slot]).trim();
 const clock = (sec) => `${Math.floor(sec / 60)}:${(sec % 60).toFixed(3).padStart(6, "0")}`;
+const dot = (slot) => { const d = el("span", null, "dot"); d.style.background = colour(slot); return d; };
 
 async function get(url) {
   const response = await fetch(url);
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.detail || `${url}: ${response.status}`);
+    throw new Error(typeof body.detail === "string" ? body.detail : `${url}: ${response.status}`);
   }
   return response.json();
 }
@@ -41,28 +44,33 @@ async function start() {
 }
 
 async function showRace(key) {
+  const request = ++state.request;
   $("status").textContent = "Loading ...";
   history.replaceState(null, "", `?race=${key}`);
   try {
     const [race, laps] = await Promise.all([get(`/races/${key}`), get(`/races/${key}/laps`)]);
+    if (request !== state.request) return;                            // a later race was picked: this answer is stale
     state.laps = laps;
     state.picked = new Map();
     race.classification.slice(0, 3).forEach((r) => pick(r.driver_code));   // the podium by default
-    $("race-title").textContent = `${race.season} ${race.event_name}`;
+    $("race-title").textContent = `${race.season} ${race.event_name || "round " + race.round}`;
     $("race-facts").textContent = [race.location, race.country, race.date, race.total_laps && `${race.total_laps} laps`]
       .filter(Boolean).join(" · ");
     drawTable(race);
     draw();
     $("race-view").hidden = false;
     $("status").textContent = "";
-  } catch (err) { $("status").textContent = `Could not load this race: ${err.message}`; }
+  } catch (err) {
+    if (request !== state.request) return;
+    $("race-view").hidden = true;                                     // never the previous race under this one's name
+    $("status").textContent = `Could not load this race: ${err.message}`;
+  }
 }
 
 function pick(driver) {
   if (state.picked.has(driver)) { state.picked.delete(driver); return; }
-  if (state.picked.size >= SLOTS.length) return;                      // four lines at most
-  const used = new Set(state.picked.values());
-  state.picked.set(driver, [0, 1, 2, 3].find((s) => !used.has(s)));   // the first free colour: others keep theirs
+  const slot = M.freeSlot(new Set(state.picked.values()));
+  if (slot !== null) state.picked.set(driver, slot);                  // four lines at most
 }
 
 function drawTable(race) {
@@ -85,86 +93,100 @@ function drawTable(race) {
 }
 
 function refreshButtons() {
+  const full = state.picked.size >= M.SLOT_COUNT;
   for (const button of document.querySelectorAll("button.pick")) {
-    const slot = state.picked.get(button.dataset.driver);
-    const on = slot !== undefined;
+    const driver = button.dataset.driver, slot = state.picked.get(driver), on = slot !== undefined;
     button.setAttribute("aria-pressed", String(on));
+    button.setAttribute("aria-label", on ? `Hide ${driver} from the chart` : `Show ${driver} on the chart`);
     button.closest("tr").classList.toggle("picked", on);
     button.replaceChildren();
-    if (on) { const dot = el("span", null, "dot"); dot.style.background = colour(slot); button.append(dot, " shown"); }
-    else button.append(state.picked.size >= SLOTS.length ? "4 shown" : "show");
-    button.disabled = !on && state.picked.size >= SLOTS.length;
+    if (on) button.append(dot(slot), " shown"); else button.append(full ? "4 already shown" : "show");
+    button.disabled = !on && full;
   }
 }
 
 function draw() {
-  const box = $("chart"), legend = $("legend");
-  box.replaceChildren(); legend.replaceChildren();
-  const series = [...state.picked].map(([driver, slot]) => ({
-    driver, slot,
-    points: state.laps.filter((l) => l.driver_code === driver && l.is_clean_lap && l.lap_time_sec != null)
-                      .map((l) => [l.lap_number, l.lap_time_sec]),
-  }));
+  const box = $("chart"), legend = $("legend"), table = $("lap-table");
+  box.replaceChildren(); legend.replaceChildren(); table.replaceChildren();
+  const series = [...state.picked].map(([driver, slot]) => {
+    const rows = state.laps.filter((l) => l.driver_code === driver);
+    return { driver, slot, rows: new Map(rows.map((l) => [l.lap_number, l])),
+             points: rows.filter((l) => l.is_clean_lap && l.lap_time_sec != null).map((l) => [l.lap_number, l.lap_time_sec]) };
+  });
   const all = series.flatMap((s) => s.points);
   if (!all.length) { box.append(el("p", "No clean laps for the drivers picked.", "dim")); return; }
-  for (const s of series) { const item = el("span"); const dot = el("span", null, "dot"); dot.style.background = colour(s.slot); item.append(dot, s.driver); legend.append(item); }
+  for (const s of series) { const item = el("span"); item.append(dot(s.slot), s.driver); legend.append(item); }
 
   const W = 1000, H = 380, pad = { l: 72, r: 56, t: 12, b: 32 };
   const laps = all.map((p) => p[0]), times = all.map((p) => p[1]).sort((a, b) => a - b);
   const x0 = Math.min(...laps), x1 = Math.max(...laps);
-  const y0 = times[0] - 0.3, y1 = times[Math.floor(0.98 * (times.length - 1))] + 0.5;   // the slowest 2 % clipped, said below
+  const [y0, y1] = M.yRange(times);
   const X = (lap) => pad.l + (lap - x0) / Math.max(1, x1 - x0) * (W - pad.l - pad.r);
-  const Y = (t) => pad.t + (Math.min(t, y1) - y0) / (y1 - y0) * (H - pad.t - pad.b);
-  const chart = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Lap times of ${series.map((s) => s.driver).join(", ")}` });
+  const Y = (t) => pad.t + (Math.min(t, y1) - y0) / (y1 - y0) * (H - pad.t - pad.b);   // clipped laps on the bottom edge
+  const chart = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Lap times of ${series.map((s) => s.driver).join(", ")}; the same laps are in the table below the chart` });
 
-  const step = (y1 - y0) > 6 ? 2 : (y1 - y0) > 3 ? 1 : 0.5;
-  for (let t = Math.ceil(y0 / step) * step; t <= y1; t += step) {
+  for (const t of M.ticks(y0, y1, M.timeStep(y1 - y0))) {
     chart.append(svg("line", { x1: pad.l, x2: W - pad.r, y1: Y(t), y2: Y(t), class: "grid" }));
     const label = svg("text", { x: pad.l - 8, y: Y(t) + 4, "text-anchor": "end", class: "axis-label" }); label.textContent = clock(t); chart.append(label);
   }
-  const lapStep = x1 - x0 > 40 ? 10 : 5;
-  for (let lap = Math.ceil(x0 / lapStep) * lapStep; lap <= x1; lap += lapStep) {
+  for (const lap of M.ticks(x0, x1, x1 - x0 > 40 ? 10 : 5)) {
     const label = svg("text", { x: X(lap), y: H - 10, "text-anchor": "middle", class: "axis-label" }); label.textContent = `lap ${lap}`; chart.append(label);
   }
-
-  const ends = [];
-  for (const s of series) {
-    let d = "", previous = null;
-    for (const [lap, t] of s.points) { d += `${previous !== null && lap === previous + 1 ? "L" : "M"}${X(lap).toFixed(1)},${Y(t).toFixed(1)} `; previous = lap; }
-    chart.append(svg("path", { d, class: "line", stroke: colour(s.slot) }));         // a gap where laps were not clean
-    const last = s.points[s.points.length - 1];
-    if (last) ends.push({ driver: s.driver, x: X(last[0]) + 6, y: Y(last[1]) + 4 });
-  }
-  ends.sort((a, b) => a.y - b.y);                                                    // labels at least 14 px apart
-  for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 14);
-  for (const e of ends) { const label = svg("text", { x: e.x, y: e.y, class: "end-label" }); label.textContent = e.driver; chart.append(label); }
   const title = svg("text", { x: 12, y: pad.t + 4, class: "axis-label", transform: `rotate(-90 12 ${pad.t + 4})`, "text-anchor": "end" });
   title.textContent = "lap time (faster is higher)";
   chart.append(title);
+
+  const ends = [];
+  for (const s of series) {
+    const runList = M.runs(s.points);
+    for (const [a, b] of M.bridges(runList))                          // dashed across laps left out (pit stops ...)
+      chart.append(svg("line", { x1: X(a[0]), y1: Y(a[1]), x2: X(b[0]), y2: Y(b[1]), class: "bridge", stroke: colour(s.slot) }));
+    for (const run of runList) {
+      if (run.length === 1) chart.append(svg("circle", { cx: X(run[0][0]), cy: Y(run[0][1]), r: 4, fill: colour(s.slot) }));
+      else chart.append(svg("path", { d: run.map(([lap, t], i) => `${i ? "L" : "M"}${X(lap).toFixed(1)},${Y(t).toFixed(1)}`).join(" "),
+                                      class: "line", stroke: colour(s.slot) }));
+    }
+    const last = s.points[s.points.length - 1];
+    if (last) ends.push({ driver: s.driver, x: X(last[0]) + 8, y: Y(last[1]) + 4 });
+  }
+  const spread = M.spreadLabels(ends.map((e) => e.y), pad.t + 10, H - pad.b - 4, 14);
+  ends.forEach((e, i) => { const label = svg("text", { x: e.x, y: spread[i], class: "end-label" }); label.textContent = e.driver; chart.append(label); });
 
   const cross = svg("line", { y1: pad.t, y2: H - pad.b, class: "crosshair", visibility: "hidden" });
   chart.append(cross);
   const tip = el("div", null, "tooltip"); tip.hidden = true;
   const hit = svg("rect", { x: pad.l, y: pad.t, width: W - pad.l - pad.r, height: H - pad.t - pad.b, fill: "transparent" });
   hit.addEventListener("mousemove", (event) => {
-    const r = chart.getBoundingClientRect();
-    const lap = Math.round(x0 + ((event.clientX - r.left) * W / r.width - pad.l) / (W - pad.l - pad.r) * (x1 - x0));
+    const r = chart.getBoundingClientRect(), b = box.getBoundingClientRect();
+    const lap = M.lapAt(((event.clientX - r.left) * W / r.width - pad.l) / (W - pad.l - pad.r), x0, x1);
     cross.setAttribute("x1", X(lap)); cross.setAttribute("x2", X(lap)); cross.setAttribute("visibility", "visible");
     tip.replaceChildren(el("div", `Lap ${lap}`));
     for (const s of series) {
       const point = s.points.find((p) => p[0] === lap);
-      const line = el("div"); const dot = el("span", null, "dot"); dot.style.background = colour(s.slot);
-      line.append(dot, ` ${s.driver} ${point ? clock(point[1]) : "not a clean lap"}`); tip.append(line);
+      const line = el("div");
+      line.append(dot(s.slot), ` ${s.driver} ${point ? clock(point[1]) : M.whyLeftOut(s.rows.get(lap))}`);
+      tip.append(line);
     }
     tip.hidden = false;
-    tip.style.left = `${Math.min(event.clientX - box.getBoundingClientRect().left + 12, box.clientWidth - 180)}px`;
-    tip.style.top = `${event.clientY - box.getBoundingClientRect().top + 12}px`;
+    tip.style.left = `${Math.min(event.clientX - b.left + 12, box.clientWidth - tip.offsetWidth - 4)}px`;
+    tip.style.top = `${Math.min(event.clientY - b.top + 12, box.clientHeight - tip.offsetHeight - 4)}px`;
   });
   hit.addEventListener("mouseleave", () => { cross.setAttribute("visibility", "hidden"); tip.hidden = true; });
   chart.append(hit);
   box.append(chart, tip);
   const clipped = times.filter((t) => t > y1).length;
-  if (clipped) box.append(el("p", `${clipped} slow laps drawn at the bottom edge (beyond ${clock(y1)}).`, "dim"));
+  if (clipped) box.append(el("p", `${clipped} slow ${clipped === 1 ? "lap" : "laps"} drawn at the bottom edge (beyond ${clock(y1)}).`, "dim"));
+
+  // the same laps as a table: readable without a mouse or without colour
+  const head = el("tr"); head.append(el("th", "Lap"), ...series.map((s) => el("th", s.driver)));
+  const rows = el("tbody");
+  for (let lap = x0; lap <= x1; lap++) {
+    const row = el("tr"); row.append(el("td", lap, "num"));
+    for (const s of series) { const p = s.points.find((q) => q[0] === lap); row.append(el("td", p ? clock(p[1]) : M.whyLeftOut(s.rows.get(lap)), p ? "num" : "dim")); }
+    rows.append(row);
+  }
+  const thead = el("thead"); thead.append(head);
+  table.append(thead, rows);
 }
 
 start();

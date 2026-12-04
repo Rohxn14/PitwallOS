@@ -141,12 +141,13 @@ def test_the_page_and_its_files_are_served(client):
     page = client.get("/")
     assert page.status_code == 200 and page.headers["content-type"].startswith("text/html")
     assert '<script src="/static/app.js"' in page.text and '/static/style.css' in page.text
-    for name, kind in (("app.js", "javascript"), ("style.css", "text/css")):
+    assert page.text.index("/static/chart_math.js") < page.text.index("/static/app.js")     # the arithmetic first
+    for name, kind in (("app.js", "javascript"), ("chart_math.js", "javascript"), ("style.css", "text/css")):
         response = client.get(f"/static/{name}")
         assert response.status_code == 200 and kind in response.headers["content-type"]
 
 
-@pytest.mark.parametrize("url", ["/static/../app.py", "/static/%2e%2e/app.py", "/static/..%2fapp.py", "/static/nothing.js"])
+@pytest.mark.parametrize("url", ["/static/%2e%2e/app.py", "/static/..%2fapp.py", "/static/..%5capp.py", "/static/nothing.js"])
 def test_only_the_pages_own_files_are_served(client, url):
     assert client.get(url).status_code == 404
 
@@ -154,6 +155,7 @@ def test_only_the_pages_own_files_are_served(client, url):
 def test_every_address_the_page_asks_for_exists(client):
     import re
     script = (api.STATIC / "app.js").read_text(encoding="utf-8")
+    assert script.count("fetch(") == 1                      # every request goes through get(), so this finds them all
     asked = re.findall(r'get\(`?"?(/[^`")]*)', script)
     assert sorted(asked) == ["/races", "/races/${key}", "/races/${key}/laps"]
     for url in [a.replace("${key}", "2024/23") for a in asked]:
@@ -162,5 +164,60 @@ def test_every_address_the_page_asks_for_exists(client):
 
 def test_the_page_never_writes_data_as_html():
     script = (api.STATIC / "app.js").read_text(encoding="utf-8")
-    for unsafe in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+    for unsafe in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function",
+                   'setAttribute("on', 'setAttribute("href', 'setAttribute("src'):
         assert unsafe not in script, unsafe
+
+
+def run_node(code):
+    """Run JavaScript with Node; skipped on a computer without it, never on CI (GitHub's runners have it)."""
+    import os, shutil, subprocess
+    if shutil.which("node") is None:
+        if os.environ.get("CI"):
+            pytest.fail("Node is missing on CI: the page's JavaScript would go untested")
+        pytest.skip("Node is not installed")
+    done = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+def test_the_page_scripts_parse():
+    import shutil, subprocess
+    run_node("")
+    for name in ("app.js", "chart_math.js"):
+        assert subprocess.run(["node", "--check", str(api.STATIC / name)]).returncode == 0, name
+
+
+def test_chart_math():
+    math_js = json.dumps(str(api.STATIC / "chart_math.js"))
+    out = json.loads(run_node(f"""
+        const M = require({math_js});
+        const points = [[2, 90], [3, 91], [6, 92], [8, 93], [9, 94]];
+        const runs = M.runs(points);
+        console.log(JSON.stringify({{
+          slot_after_toggle: M.freeSlot(new Set([0, 2, 3])), slot_full: M.freeSlot(new Set([0, 1, 2, 3])),
+          runs: runs.map(r => r.map(p => p[0])), bridges: M.bridges(runs).map(([a, b]) => [a[0], b[0]]),
+          range: M.yRange([80, 80.5, 81, 81.2, 81.4, 81.5, 81.6, 81.7, 81.8, 81.9, 82, 82.1, 82.2, 82.3, 82.4, 82.5,
+                           82.6, 82.7, 82.8, 82.9, 83, 83.1, 83.2, 83.3, 83.4, 83.5, 83.6, 83.7, 83.8, 83.9, 84, 84.1,
+                           84.2, 84.3, 84.4, 84.5, 84.6, 84.7, 84.8, 84.9, 85, 85.1, 85.2, 85.3, 85.4, 85.5, 85.6,
+                           85.7, 85.8, 85.9, 120]),
+          ticks_44s: M.ticks(80, 124, M.timeStep(44)).length,
+          labels: M.spreadLabels([100, 101, 340, 388], 22, 344, 14),
+          lap_one_lap_race: M.lapAt(0.7, 10, 10), lap_past_edge: M.lapAt(1.3, 2, 70),
+          why: [M.whyLeftOut(undefined), M.whyLeftOut({{lap_time_sec: 101, is_out_lap: true}}),
+                M.whyLeftOut({{lap_time_sec: 101, is_in_lap: true}}), M.whyLeftOut({{lap_time_sec: 101, lap_number: 1}}),
+                M.whyLeftOut({{lap_time_sec: 101, lap_number: 9, track_status: "14"}}),
+                M.whyLeftOut({{lap_time_sec: null, lap_number: 9}})],
+        }}));"""))
+    assert out["slot_after_toggle"] == 1 and out["slot_full"] is None        # a freed colour is reused, others kept
+    assert out["runs"] == [[2, 3], [6], [8, 9]]                              # lap 6 alone: drawn as a dot
+    assert out["bridges"] == [[3, 6], [6, 8]]                                # dashed across laps 4-5 and 7
+    low, high = out["range"]
+    assert low == pytest.approx(79.7) and high == pytest.approx(86.4)        # the 120 s lap clipped, not the axis
+    assert out["ticks_44s"] <= 10
+    labels = out["labels"]                                                   # the review's case: 388 was off the chart
+    assert all(22 <= y <= 344 for y in labels)
+    assert all(abs(a - b) >= 14 for i, a in enumerate(labels) for b in labels[i + 1:])
+    assert labels == sorted(labels)                                          # the order of the lines kept
+    assert out["lap_one_lap_race"] == 10 and out["lap_past_edge"] == 70
+    assert out["why"] == ["no lap", "pit out-lap", "pit in-lap", "first lap", "safety car", "no lap time"]
