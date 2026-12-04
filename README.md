@@ -82,6 +82,20 @@ four existed.
 For scale: two clean laps in a row by the same driver differ by about 0.38 s on average in 2025. What is left is mostly rare big
 misses (traffic, battles, restarts).
 
+### Check it yourself in a quarter of an hour
+
+```bash
+python -m src.models.reproduce          # downloads the 22 races of 2023 (laps only), scores the four models, compares
+```
+
+The full result above needs 90 races. One season, each race predicted by models fitted on the other races of that season,
+carries a narrower claim, and the command checks exactly that one: **gradient boosting beats the driver's last clean lap,
+1 and 10 laps ahead, and beats the linear model 10 laps ahead** (each held on 2023 alone and on 2024 alone). Not separable on
+one season: boosting against linear for the next lap (2024: no clear difference), and the Kalman filter against linear. The
+pipeline and the models are deterministic, so the numbers come out identical to the fourth decimal; the command prints
+them next to the expected ones and says REPRODUCED or what did not. Tested from an empty folder on 2026-12-04: 13 minutes,
+all eight numbers identical (2023, next lap: 0.487 / 0.422 / 0.413 / 0.380 s).
+
 ## How it is built
 
 ### The data lake
@@ -122,7 +136,7 @@ ran clean: where the gap is made, and how (braking later, more speed through the
 | 2. Analytics | Lap selection, pit loss, fuel-corrected degradation, dirty air, undercuts, race report | Done |
 | 3. Pace model | Persistence → linear decomposition → state-space → gradient boosting, on races each has never seen | Done |
 | 4. Telemetry | In the lake, with a quality report; a track model of every race (reference line, shared lap distance, corners: 88 % of official corners found, 99.5 % of those taken under 150 km/h); per car, lap and corner: segment time, corner and minimum speed, entry and exit speed, braking point, throttle pick-up (each cut lands a median 20 ms from the official sector times); every teammate pair compared corner by corner (a 0.2 s gap is spread thin: the faster teammate wins about 10 of 16 corners; corners under 150 km/h hold two thirds of it), and the Analyze window's Compare tab; tyre wear by corner (slow corners carry three quarters of it in half the lap time; corner speeds and lap time see wear on the same lap, median). racing situations: following a car costs most in slow corners (about three quarters of the cost in 55 % of the lap time); DRS saves about 0.22 s a zone on top of the tow (0.04-0.07 s); 40-50 racing passes a dry race in 2023-25, three quarters at the end of a DRS zone; an attack from under 1 s is held about 6 times in 10, 2 in 10 against tyres 5+ laps fresher. Back into the lap-time model: how a lap was driven (coasting, full throttle, braking, top speed) and slow-corner speed, each against the driver's recent laps, cut the next-lap error by 1 % on 2023-24 but made no clear difference on 2026, the one-time test (0.475 s with or without): dropped. Events: every pit stop of 90 races timed from the car's own speed (median 0.1 s from the official time; 1,459 stops that have none), pit crews compared season by season; 1,454 laps deleted for track limits (the deleted lap is usually 0.29 s slower than the laps around it: most run-wides are mistakes, not gains); corner mistakes (0.3 s lost at one corner, 4 per driver per race, 2.4 times more often at slow corners), and being passed causes the loss more often than a mistake causes the pass | Done |
-| 5. Presentation | A web front end and a written case study of one race | Planned |
+| 5. Presentation | One command reproduces the pace-model claim from an empty folder (13 minutes, numbers identical); next: a web front end and a written case study of one race | In progress |
 
 ## Getting started
 
