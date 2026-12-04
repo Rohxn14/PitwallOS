@@ -37,6 +37,16 @@ def test_the_change_against_the_drivers_recent_clean_laps_by_hand():
     assert np.isnan(ti.changes(early, ["coast_share"])["coast_share_change"].iloc[3])
 
 
+def test_a_lap_after_a_clean_lap_with_too_few_values_has_no_change():
+    # clean laps 1-3 have values, 4-6 none: lap 6's window (2-6) holds two values, too few. Lap 7 is not clean: its
+    # baseline is lap 6's window, so it has no change (not lap 3's median carried past laps 4-6)
+    laps = pd.DataFrame({"season": 2024, "round": 1, "driver_code": "AAA", "lap_number": range(1, 8),
+                         "is_clean_lap": [True] * 6 + [False],
+                         "coast_share": [1.0, 2.0, 3.0, np.nan, np.nan, np.nan, 10.0]})
+    change = ti.changes(laps, ["coast_share"]).iloc[:, 0]
+    assert np.isnan(change[6])
+
+
 def test_a_change_never_uses_a_later_lap():
     rng = np.random.default_rng(3)
     rows = [{"season": 2024, "round": 1, "driver_code": d, "lap_number": n, "is_clean_lap": rng.random() > 0.2,

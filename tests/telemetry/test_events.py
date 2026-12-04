@@ -183,13 +183,14 @@ def test_every_track_limits_message_shape_is_read():
         "CAR 23 (ALB) TIME 1:43.075 DELETED - TRACK LIMITS AT TURN 18 LAP 36 (NEXT LAP)",
         "CAR 77 (BOT) TIME 1:36.251 DELETED - TRACK LIMITS AT PIT ENTRY LAP 23 20:43:50",
         "BLACK AND WHITE FLAG FOR CAR 4 (NOR) - TRACK LIMITS",
-        "CAR 4 (NOR) TIME 1:39.777 REINSTATED"))
+        "CAR 4 (NOR) TIME 1:39.777 WILL BE REINSTATED",           # Race Control's two real shapes of a deletion given back
+        "CAR 14 (ALO) LAP 34 WILL BE REINSTATED"))
     assert list(table["driver_code"]) == ["NOR", "ALO", "HAM", "HUL", "ALB", "BOT"]     # the flag is not a deletion
     assert list(table["turn"]) == ["4", "4", "10", "10", "18", "PIT ENTRY"]
     assert table["deleted_time_sec"].iloc[0] == pytest.approx(99.777)
     assert np.isnan(table["deleted_time_sec"].iloc[1]) and np.isnan(table["message_lap"].iloc[2])
     assert list(table["next_lap"]) == [False, False, True, True, True, False]
-    assert list(table["reinstated"]) == [True, False, False, False, False, False]
+    assert list(table["reinstated"]) == [True, True, False, False, False, False]
 
 
 def test_the_deleted_lap_by_its_time_else_by_the_message():
@@ -200,7 +201,8 @@ def test_the_deleted_lap_by_its_time_else_by_the_message():
                              "next_lap": [False, True, False], "deleted_time_sec": [80.1234, np.nan, np.nan]})
     found = ev.offence_laps(offences, laps)
     assert list(found["matched_by"]) == ["time", "message", "unknown"]
-    assert list(found["lap_number"].fillna(-1)) == [2, 3, -1]       # the time beats a wrong lap; NEXT LAP adds one
+    # the time beats a wrong lap; with NEXT LAP the message's lap is already the deleted one (Albon, Britain 2024)
+    assert list(found["lap_number"].fillna(-1)) == [2, 2, -1]
 
 
 def test_the_gain_against_the_neighbours_by_hand():
@@ -263,14 +265,81 @@ def test_the_loss_at_a_corner_by_hand():
 
 
 def test_passes_split_into_the_same_lap_and_the_next():
-    attacks = pd.DataFrame({"season": 2024, "round": 1, "attacker": "BBB", "defender": "AAA", "first_lap": [10, 20],
-                            "last_lap": [12, 21], "outcome": ["passed", "held"], "mixed": False})
+    attacks = pd.DataFrame({"season": 2024, "round": 1, "attacker": "BBB", "defender": "AAA", "first_lap": [10, 20, 30],
+                            "last_lap": [12, 21, 31], "outcome": ["passed", "held", "passed"], "mixed": False})
+    overtakes = pd.DataFrame({"season": 2024, "round": 1, "passer": ["BBB", "CCC", "BBB", "BBB"],
+                              "passed": "AAA", "lap_number": [12, 21, 32, 40],
+                              "status": ["racing", "racing", "racing", "pit stop"]})
     corners = pd.DataFrame({"season": 2024, "round": 1, "driver_code": "AAA",
-                            "lap_number": [10, 11, 12, 20, 21], "mistake": [False, True, True, False, False]})
-    table = ev.mistakes_and_passes(corners, attacks)
-    # AAA passed on lap 12: the mistake on 12 is the same lap; on 11 it is the lap before
-    assert table.loc[True, "passed_same"] == 1 and table.loc[True, "passed_next"] == 1
-    assert table.loc[False, "laps"] == 3 and table.loc[False, "passed_same"] == 0
+                            "lap_number": [10, 11, 12, 20, 21, 30, 31], "mistake": [False, True, True, False, True,
+                                                                                   False, True]})
+    table = ev.mistakes_and_passes(corners, attacks, overtakes)
+    # BBB passed AAA on lap 12 (the attack's last lap) and on lap 32 (the lap AFTER the attack's last, 31): the mistakes
+    # on 12 is the same lap, those on 11 and 31 the lap before. CCC's pass on lap 21 is not BBB's attack.
+    assert table.loc[True, "laps"] == 4
+    assert table.loc[True, "passed_same"] == 1 and table.loc[True, "passed_next"] == 2
+    assert table.loc[False, "laps"] == 3 and table.loc[False, "passed_same"] == 0 and table.loc[False, "passed_next"] == 0
+
+
+def test_an_offence_is_measured_at_its_corner_on_the_lap_the_car_ran_wide():
+    corners = pd.DataFrame({"season": 2024, "round": 1, "driver_code": "AAA", "lap_number": [35, 36, 20],
+                            "corner": ["10", "10", "4"], "loss_sec": [0.6, 0.0, 0.1], "mistake": [True, False, False]})
+    offences = pd.DataFrame({"season": 2024, "round": 1, "driver_code": "AAA", "turn": ["10", "4", "4"],
+                             "lap_number": [36.0, 20.0, np.nan], "next_lap": [True, False, False],
+                             "reinstated": [False, True, False], "circuit": "X"})
+    joined = ev.with_offences(corners, offences)
+    # NEXT LAP: lap 36's time was deleted for running wide at the last corner on lap 35; the given-back one is out
+    assert len(joined) == 1
+    assert joined["lap_number"].iloc[0] == 35 and bool(joined["mistake"].iloc[0])
+
+
+def made_up_events_lake(root):
+    """One made-up race for the limits and mistakes commands: two cars, 12 laps, a slow and a fast corner. AAA loses
+    0.5 s at corner 1 on lap 6 (under attack from BBB, who passes on lap 7) and 0.4 s at corner 2 on lap 8, where it
+    runs wide (lap 9's time deleted, NEXT LAP). BBB's deletion on lap 6 is given back."""
+    laps = pd.DataFrame([{"driver_code": d, "team": "T", "lap_number": n, "stint": 1, "tyre_life": n,
+                          "compound": "SOFT", "lap_time_sec": 91.5 if (d, n) == ("BBB", 6) else 90.0 + n / 10,
+                          "is_clean_lap": n > 1, "is_deleted": False} for d in ("AAA", "BBB") for n in range(1, 13)])
+    lake.write_table(laps, lake.table_path(lake.SILVER, "laps", 2024, 1, "R", root))
+    gaps = laps[["driver_code", "lap_number"]].assign(gap_on_track_start_sec=3.0)
+    lake.write_table(gaps, lake.gold_features_path(2024, 1, "R", root))
+    loss = {("AAA", 6, 1): 0.5, ("AAA", 8, 2): 0.4}
+    features = pd.DataFrame([{"driver_code": d, "lap_number": n, "corner_order": c, "corner": str(c),
+                              "corner_distance_m": 500.0 * c, "is_complete": True, "corner_speed_kmh": 100.0 * c,
+                              "segment_time_sec": 10.0 + loss.get((d, n, c), 0.0),
+                              "min_speed_kmh": 100.0 * c - (10 if (d, n, c) in loss else 0)}
+                             for d in ("AAA", "BBB") for n in range(1, 13) for c in (1, 2)])
+    from src.telemetry import corner_features as cf
+    lake.write_table(features, lake.table_path(lake.GOLD, cf.CORNER_TABLE, 2024, 1, "R", root))
+    rc = messages("CAR 1 (AAA) TIME 1:30.900 DELETED - TRACK LIMITS AT TURN 2 LAP 9 (NEXT LAP)",
+                  "CAR 2 (BBB) TIME 1:31.500 DELETED - TRACK LIMITS AT TURN 1 LAP 6 13:20:00",
+                  "CAR 2 (BBB) TIME 1:31.500 WILL BE REINSTATED")
+    lake.write_table(rc, lake.table_path(lake.BRONZE, lake.openf1_table("race_control"), 2024, 1, "R", root))
+    lake.write_table(pd.DataFrame({"circuit_short_name": ["Madeup"]}),
+                     lake.table_path(lake.BRONZE, lake.openf1_table("sessions"), 2024, 1, "R", root))
+    lake.write_report(pd.DataFrame({"attacker": ["BBB"], "defender": ["AAA"], "first_lap": [5], "last_lap": [6],
+                                    "laps": [2], "outcome": ["passed"], "season": [2024], "round": [1],
+                                    "mixed": [False]}), "attacks", root)
+    lake.write_report(pd.DataFrame({"passer": ["BBB"], "passed": ["AAA"], "lap_number": [7], "status": ["racing"],
+                                    "lap_m": [1200.0], "season": [2024], "round": [1], "mixed": [False]}),
+                      "overtakes", root)
+
+
+def test_the_limits_and_mistakes_commands_on_a_made_up_lake(tmp_path, capsys):
+    root = str(tmp_path)
+    made_up_events_lake(root)
+    assert ev.main(["--season", "2024", "--piece", "limits", "--lake", root]) == 0
+    out = capsys.readouterr().out
+    assert "2 laps deleted for track limits in 1 races" in out and "given back 1" in out
+    report = lake.read_report("track_limits", root)
+    assert len(report) == 2 and report["reinstated"].sum() == 1         # the report keeps both, flagged
+    assert ev.main(["--season", "2024", "--piece", "mistakes", "--lake", root]) == 0
+    out = capsys.readouterr().out
+    mistakes = lake.read_report("corner_mistakes", root)
+    assert sorted(zip(mistakes["lap_number"], mistakes["corner_order"])) == [(6, 1), (8, 2)]
+    assert sorted(mistakes["slow_corner"]) == [False, True]             # corner 1 at 100 km/h, corner 2 at 200
+    # the NEXT LAP offence measured on lap 8 (a mistake), the given-back one left out
+    assert "offences measured at their corner (1): a mistake there on that lap 100 %" in out
 
 
 def test_where_a_mistake_sits_against_the_pass_point():

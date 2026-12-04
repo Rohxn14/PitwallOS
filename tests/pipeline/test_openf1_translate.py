@@ -257,10 +257,16 @@ def test_a_laps_position_is_the_last_one_recorded_up_to_a_second_after_the_line(
 
 
 def test_deleted_lap_times_come_from_race_control_and_a_reinstated_one_is_not_deleted():
+    # Race Control's two real shapes of a deletion given back (Bahrain 2023 BOT, Singapore 2024 SAI): by the time or by
+    # the lap. A reinstatement of another time of the same car leaves this one deleted.
     rc = messages((10.0, "CAR 14 (ALO) TIME 1:32.386 DELETED - TRACK LIMITS AT TURN 13 LAP 5 19:13:48", None, None, None),
                   (20.0, "CAR 81 (PIA) TIME 1:26.474 DELETED - TRACK LIMITS AT TURN 16 LAP 16 19:29:51", None, None, None),
-                  (30.0, "CAR 81 (PIA) TIME 1:26.474 REINSTATED - TRACK LIMITS AT TURN 16 LAP 16", None, None, None))
-    assert list(tr.deleted_laps(rc)) == [(14, 5)]
+                  (25.0, "CAR 55 (SAI) TIME 1:40.100 DELETED - TRACK LIMITS AT TURN 7 LAP 1 19:31:00", None, None, None),
+                  (26.0, "CAR 77 (BOT) TIME 1:38.366 DELETED - TRACK LIMITS AT TURN 2 LAP 22 19:40:33", None, None, None),
+                  (30.0, "CAR 81 (PIA) TIME 1:26.474 WILL BE REINSTATED", None, None, None),
+                  (31.0, "CAR 55 (SAI) LAP 1 WILL BE REINSTATED", None, None, None),
+                  (32.0, "CAR 77 (BOT) TIME 1:39.000 WILL BE REINSTATED", None, None, None))
+    assert sorted(tr.deleted_laps(rc)) == [(14, 5), (77, 22)]
 
 
 # --- the golden race: Qatar 2024 ----------------------------------------------------------------------------------

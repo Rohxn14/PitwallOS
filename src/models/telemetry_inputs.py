@@ -119,10 +119,11 @@ def changes(laps: pd.DataFrame, columns: Sequence[str]) -> pd.DataFrame:
         # ... and of the clean laps before it
         before = values.groupby(groups).transform(
             lambda s: s.shift(1).rolling(RECENT_LAPS, min_periods=MIN_RECENT).median())
-        # a lap that is not clean takes the "up to" median of the latest clean lap before it
+        # a lap that is not clean takes the "up to" median of the latest clean lap before it; where that clean lap
+        # had too few values (NaN), so does the lap: inf marks it through the fill, then turns back into NaN
         carried = pd.Series(np.nan, index=order)
-        carried[clean] = upto
-        carried = carried.groupby(key).ffill()
+        carried[clean] = upto.fillna(np.inf)
+        carried = carried.groupby(key).ffill().replace(np.inf, np.nan)
         base = carried.copy()
         base[clean] = before
         out[change_name(column)] = ordered[column].astype(float) - base

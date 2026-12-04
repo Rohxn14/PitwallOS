@@ -231,7 +231,9 @@ LAP_INFO = ["lap_number", "stint", "tyre_life", "compound", "lap_time_sec", "is_
 
 def offence_laps(offences: pd.DataFrame, laps: pd.DataFrame) -> pd.DataFrame:
     """Each offence with the lap whose time was deleted: the driver's lap whose official time equals the deleted
-    TIME (how = 'time'); else the lap named in the message, +1 for NEXT LAP ('message'); else unknown (lap nan)."""
+    TIME (how = 'time'); else the lap named in the message ('message'); else unknown (lap nan). With NEXT LAP the
+    message's lap is already the deleted one: Albon, Britain 2024, 'TIME 1:43.075 ... LAP 36 (NEXT LAP)' is lap 36's
+    time."""
     lap_numbers, how = [], []
     for o in offences.itertuples(index=False):
         mine = laps[laps["driver_code"] == o.driver_code]
@@ -241,7 +243,7 @@ def offence_laps(offences: pd.DataFrame, laps: pd.DataFrame) -> pd.DataFrame:
             lap_numbers.append(float(hit["lap_number"].iloc[0]))
             how.append("time")
         elif np.isfinite(o.message_lap):
-            lap_numbers.append(o.message_lap + (1 if o.next_lap else 0))
+            lap_numbers.append(o.message_lap)
             how.append("message")
         else:
             lap_numbers.append(np.nan)
@@ -295,6 +297,11 @@ def season_limits(seasons: Iterable[int], root: lake.PathLike = lake.DEFAULT_LAK
     return pd.concat(offences, ignore_index=True), pd.concat([p[1] for p in parts], ignore_index=True)
 
 
+def standing(offences: pd.DataFrame) -> pd.DataFrame:
+    """The offences Race Control did not give back (the counts, rates and gains leave the reinstated out)."""
+    return offences[~offences["reinstated"].astype(bool)]
+
+
 def age_rates(offences: pd.DataFrame, clean: pd.DataFrame) -> pd.DataFrame:
     """Offences on clean laps per 100 clean laps, by tyre age: when in a stint drivers run wide."""
     on_clean = offences[offences["is_clean_lap"].astype("boolean").fillna(False).astype(bool)]
@@ -311,7 +318,9 @@ def report_limits(seasons: Sequence[int], root: lake.PathLike) -> None:
     print(f"{len(offences):,} laps deleted for track limits in {races} races "
           f"(matched by time {int((offences['matched_by'] == 'time').sum())}, by the message's lap "
           f"{int((offences['matched_by'] == 'message').sum())}, unknown {int((offences['matched_by'] == 'unknown').sum())}; "
-          f"given back {int(offences['reinstated'].sum())})")
+          f"given back {int(offences['reinstated'].sum())}: left out of everything below; kept in the report)")
+    report = offences
+    offences = standing(offences)
     missed = offences["lap_number"].notna() & ~offences["is_deleted"].astype("boolean").fillna(False).astype(bool)
     print(f"  not flagged is_deleted in Silver: {int(missed.sum())} (the translation reads only the main shape)")
     per_race = offences.groupby(["season", "round", "circuit"]).size()
@@ -323,11 +332,12 @@ def report_limits(seasons: Sequence[int], root: lake.PathLike) -> None:
     corners = corners.reset_index().sort_values("offences", ascending=False)
     print("\nthe corners (all seasons):\n" + corners.head(10).to_string(index=False))
     laps_raced = clean.groupby(["season", "driver_code"]).size()
-    drivers = offences.groupby(["season", "driver_code"]).size().reindex(laps_raced.index, fill_value=0)
+    on_clean = offences[offences["is_clean_lap"].astype("boolean").fillna(False).astype(bool)]
+    drivers = on_clean.groupby(["season", "driver_code"]).size().reindex(laps_raced.index, fill_value=0)
     rate = (100 * drivers / laps_raced).rename("per 100 clean laps")
     table = pd.DataFrame({"offences": drivers, "clean laps": laps_raced, "per 100 clean laps": rate.round(2)})
     table = table[table["clean laps"] >= 300]
-    print("\nmost and fewest per 100 clean laps (300+ clean laps in the season):")
+    print("\nmost and fewest offences on clean laps per 100 clean laps (300+ clean laps in the season):")
     for season, g in table.groupby(level="season"):
         g = g.sort_values("per 100 clean laps")
         print(f"  {season}: most " + ", ".join(f"{d} {v:.2f}" for (_, d), v in g["per 100 clean laps"].tail(3)[::-1].items())
@@ -340,7 +350,7 @@ def report_limits(seasons: Sequence[int], root: lake.PathLike) -> None:
           f"faster than its neighbours {100 * (deleted_gain > 0).mean():.0f} %")
     print(f"an ordinary clean lap, {len(ordinary):,} laps: median {ordinary.median():+.3f} s, quartiles "
           f"{ordinary.quantile(0.25):+.3f} / {ordinary.quantile(0.75):+.3f}; faster {100 * (ordinary > 0).mean():.0f} %")
-    print(f"\nreports: {lake.write_report(offences.drop(columns='message'), 'track_limits', root)}, "
+    print(f"\nreports: {lake.write_report(report.drop(columns='message'), 'track_limits', root)}, "
           f"{lake.write_report(corners, 'track_limit_corners', root)}")
 
 
@@ -348,7 +358,6 @@ def report_limits(seasons: Sequence[int], root: lake.PathLike) -> None:
 
 MISTAKE_SEC = 0.3             # a corner costing this much more than the driver's usual there: a mistake
 CLEAR_GAP_SEC = 1.5           # a lap starting within this of a car ahead on the road is in traffic (Phase 2's line)
-SLOW_CORNER_KMH = 150.0       # step 5.4's slow corner (the race's median speed at it)
 OFFSETS = (-3, -2, -1, 1, 2, 3)
 
 
@@ -403,7 +412,7 @@ def corner_losses(features: pd.DataFrame, laps: pd.DataFrame, gaps: pd.DataFrame
 def race_mistakes(year: int, round_number: int, root: lake.PathLike = lake.DEFAULT_LAKE_ROOT) -> pd.DataFrame:
     """One race's usable corners with their loss (corner_losses), the corner's kind (slow / fast) and `mistake`.
     Empty if the race has no corner table (Hungary 2026)."""
-    from src.telemetry import corner_features as cf
+    from src.telemetry import corner_features as cf, tyres
     path = lake.table_path(lake.GOLD, cf.CORNER_TABLE, year, round_number, "R", root)
     if not path.exists():
         return pd.DataFrame()
@@ -411,8 +420,8 @@ def race_mistakes(year: int, round_number: int, root: lake.PathLike = lake.DEFAU
     laps = lake.read_table(lake.table_path(lake.SILVER, "laps", year, round_number, "R", root))
     gaps = lake.read_table(lake.gold_features_path(year, round_number, "R", root))
     rows = corner_losses(features, laps, gaps)
-    speed = rows.groupby("corner_order")["corner_speed_kmh"].median()
-    rows["slow_corner"] = rows["corner_order"].map(speed < SLOW_CORNER_KMH)
+    clean_keys = laps.loc[laps["is_clean_lap"].astype(bool), ["driver_code", "lap_number"]]
+    rows["slow_corner"] = rows["corner_order"].isin(tyres.slow_corners(features, clean_keys))     # as step 5.4
     rows = rows[rows["usable"] & rows["loss_sec"].notna()]
     rows["mistake"] = rows["loss_sec"] >= MISTAKE_SEC
     columns = ["driver_code", "lap_number", "corner_order", "corner", "corner_distance_m", "slow_corner",
@@ -421,35 +430,42 @@ def race_mistakes(year: int, round_number: int, root: lake.PathLike = lake.DEFAU
 
 
 def with_offences(corners: pd.DataFrame, offences: pd.DataFrame) -> pd.DataFrame:
-    """Piece 2 against piece 3: each offence (clean lap, a numbered turn) with the loss at that corner on that lap,
-    and whether it was a mistake."""
-    o = offences[offences["lap_number"].notna()].copy()
+    """Piece 2 against piece 3: each offence still standing with the loss at that corner on the lap the car ran wide,
+    and whether it was a mistake. With NEXT LAP the deleted lap is the one after the excursion (a run-wide at the
+    last corner: 37 of 54 are Spielberg's turn 10), so the corner is measured on the lap before."""
+    o = standing(offences)
+    o = o[o["lap_number"].notna()].copy()
     o["corner"] = o["turn"].astype(str)
+    o["lap_number"] = o["lap_number"] - o["next_lap"].astype(bool).astype(int)
     c = corners.assign(corner=corners["corner"].astype(str), lap_number=corners["lap_number"].astype(float))
     return o.merge(c[["season", "round", "driver_code", "lap_number", "corner", "loss_sec", "mistake"]],
                    on=["season", "round", "driver_code", "lap_number", "corner"], how="inner")
 
 
-def attack_laps(attacks: pd.DataFrame) -> pd.DataFrame:
-    """One row per defender lap under attack (5.5's report `attacks`, dry races): passed on this lap (the attack
-    ended PASSED here) or on the next."""
+def attack_laps(attacks: pd.DataFrame, overtakes: pd.DataFrame) -> pd.DataFrame:
+    """One row per defender lap under attack (5.5's report `attacks`, dry races): passed by that attacker on this lap
+    or on the next, from 5.5's racing passes (`overtakes`). Not from the attack's last lap: an attack ends PASSED for
+    a pass anywhere up to the lap after it, and some hold two passes (one given back and taken again)."""
+    racing = overtakes[overtakes["status"] == "racing"]
+    pass_laps = set(zip(racing["season"], racing["round"], racing["passer"], racing["passed"],
+                        racing["lap_number"].astype(int)))
     rows = []
     for a in attacks[~attacks["mixed"].astype(bool)].itertuples(index=False):
+        pair = (a.season, getattr(a, "round"), a.attacker, a.defender)
         for lap in range(int(a.first_lap), int(a.last_lap) + 1):
-            passed = a.outcome == "passed"
             rows.append({"season": a.season, "round": getattr(a, "round"), "driver_code": a.defender,
-                         "lap_number": lap, "passed_same_lap": passed and int(a.last_lap) == lap,
-                         "passed_next_lap": passed and int(a.last_lap) == lap + 1})
+                         "lap_number": lap, "passed_same_lap": pair + (lap,) in pass_laps,
+                         "passed_next_lap": pair + (lap + 1,) in pass_laps})
     return pd.DataFrame(rows, columns=["season", "round", "driver_code", "lap_number", "passed_same_lap",
                                        "passed_next_lap"])
 
 
-def mistakes_and_passes(corners: pd.DataFrame, attacks: pd.DataFrame) -> pd.DataFrame:
+def mistakes_and_passes(corners: pd.DataFrame, attacks: pd.DataFrame, overtakes: pd.DataFrame) -> pd.DataFrame:
     """Defender laps under attack whose corners were measured, with and without a mistake: passed on the SAME lap,
     and on the NEXT lap (the mistake then came a whole lap before the pass: the only order that can make it a
     cause)."""
     per_lap = corners.groupby(["season", "round", "driver_code", "lap_number"])["mistake"].any().rename("mistake")
-    laps = attack_laps(attacks).merge(per_lap.reset_index(), on=["season", "round", "driver_code", "lap_number"],
+    laps = attack_laps(attacks, overtakes).merge(per_lap.reset_index(), on=["season", "round", "driver_code", "lap_number"],
                                       how="inner")
     table = laps.groupby("mistake").agg(laps=("passed_same_lap", "size"), passed_same=("passed_same_lap", "sum"),
                                         passed_next=("passed_next_lap", "sum"))
@@ -515,7 +531,7 @@ def report_mistakes(seasons: Sequence[int], root: lake.PathLike) -> None:
         overtakes = lake.read_report("overtakes", root)
         attacks, overtakes = attacks[attacks["season"].isin(seasons)], overtakes[overtakes["season"].isin(seasons)]
         print("\ndefender laps under attack (5.5), passed on the same lap / the next:\n"
-              + mistakes_and_passes(corners, attacks).to_string())
+              + mistakes_and_passes(corners, attacks, overtakes).to_string())
         where = mistake_against_pass(mistakes, overtakes)
         print(f"racing passes where the passed car made a mistake that lap ({len(where)}): the mistake more than 100 m "
               f"BEFORE the pass {100 * (where > 100).mean():.0f} %, within 100 m {100 * (where.abs() <= 100).mean():.0f} %, "
@@ -530,7 +546,7 @@ def report_mistakes(seasons: Sequence[int], root: lake.PathLike) -> None:
     table = pd.DataFrame({"mistakes": places, "corners": passes}).fillna(0)
     table["per 1,000"] = (1000 * table["mistakes"] / table["corners"]).round(1)
     table = table[table["corners"] >= 500].sort_values("per 1,000", ascending=False).reset_index()
-    print("\nthe corners with the most mistakes per 1,000 passes (500+ measured):\n" + table.head(10).to_string(index=False))
+    print("\nthe corners with the most mistakes per 1,000 times taken (500+ measured):\n" + table.head(10).to_string(index=False))
     print(f"\nreports: {lake.write_report(mistakes, 'corner_mistakes', root)}, "
           f"{lake.write_report(table, 'corner_mistake_corners', root)}")
 
