@@ -65,8 +65,10 @@ RESTART_SC_MAX_SEC = 180.0              # a start behind the safety car with no 
 GREEN, YELLOW, SC, RED, VSC, VSC_ENDING = "1", "2", "4", "5", "6", "7"
 SECTORS_TOLERANCE_SEC = 0.0035          # sectors and lap time are published to the millisecond
 POSITION_SLACK_SEC = 1.0                # a position change is stamped up to a second after the line
-DELETED = re.compile(r"CAR (\d+) \(\w+\) (?:LAP )?TIME [\d:.]+ DELETED .* LAP (\d+)")
-REINSTATED = re.compile(r"CAR (\d+) \(\w+\) (?:LAP )?TIME [\d:.]+ REINSTATED .* LAP (\d+)")
+DELETED = re.compile(r"CAR (\d+) \(\w+\) (?:LAP )?TIME ([\d:.]+) DELETED .* LAP (\d+)")
+# A deletion given back. Race Control's two real shapes (7 in 2023-26): 'CAR 44 (HAM) TIME 1:20.755 WILL BE REINSTATED'
+# (the same car and deleted time) and 'CAR 55 (SAI) LAP 1 WILL BE REINSTATED' (the same car and the message's lap).
+REINSTATED = re.compile(r"CAR (\d+) \(\w+\) (?:(?:LAP )?TIME ([\d:.]+)|LAP (\d+)) (?:WILL BE )?REINSTATED")
 LAPS_DOWN = re.compile(r"\+\s*(\d+)\s*LAP")
 
 SMALL_TABLES = ("sessions", "drivers", "laps", "stints", "race_control", "weather", "position", "session_result", "pit")
@@ -316,16 +318,63 @@ def pit_by_lap(pit: Optional[pd.DataFrame], t0: pd.Timestamp) -> pd.DataFrame:
 
 
 def deleted_laps(race_control: pd.DataFrame) -> Dict[Tuple[int, int], str]:
-    """{(car, lap): Race Control's message} for every lap time deleted and not given back."""
+    """{(car, lap): Race Control's message} for every lap time deleted and not given back (REINSTATED: the same car
+    and deleted time, or the same car and lap)."""
     out: Dict[Tuple[int, int], str] = {}
+    times: Dict[Tuple[int, int], float] = {}
     for message in race_control.sort_values("date", kind="stable")["message"].dropna():
         hit = DELETED.match(message)
         if hit:
-            out[(int(hit.group(1)), int(hit.group(2)))] = message
+            key = (int(hit.group(1)), int(hit.group(3)))
+            out[key], times[key] = message, round(_clock_seconds(hit.group(2)), 3)
         back = REINSTATED.match(message)
         if back:
-            out.pop((int(back.group(1)), int(back.group(2))), None)
+            car, time, lap = back.groups()
+            undone = [k for k in out if k[0] == int(car) and
+                      (times[k] == round(_clock_seconds(time), 3) if time else k[1] == int(lap))]
+            for k in undone:
+                out.pop(k)
     return out
+
+
+TRACK_LIMITS = re.compile(r"CAR (\d+) \((\w+)\) (?:LAP )?(?:TIME ([\d:.]+) )?(?:LAP )?DELETED - TRACK LIMITS AT (?:TURN )?(\d+|PIT ENTRY)"
+                          r"(?: LAP (\d+))?(.*)$")
+
+
+def _clock_seconds(text: Optional[str]) -> float:
+    """'1:39.777' -> 99.777; None -> nan."""
+    if not text:
+        return np.nan
+    minutes, _, seconds = text.rpartition(":")
+    return (int(minutes) * 60 if minutes else 0) + float(seconds)
+
+
+def track_limit_offences(race_control: pd.DataFrame) -> pd.DataFrame:
+    """Every lap deleted for track limits (Phase 5.6), in Race Control's order: car, driver code, turn (a label: '4',
+    'PIT ENTRY'), the lap named
+    in the message (nan if none), whether the NEXT lap's time is the one deleted, the deleted time (nan for "LAP
+    DELETED"), whether it was given back later (a REINSTATED message for the same car and time, or car and lap), and the message.
+    Six shapes in 2023-26, e.g. 'CAR 4 (NOR) TIME 1:39.777 DELETED - TRACK LIMITS AT TURN 4 LAP 3 18:07:34',
+    'CAR 14 (ALO) LAP DELETED - TRACK LIMITS AT TURN 4 LAP 34 18:58:59 (PIT)',
+    'CAR 44 (HAM) TIME 1:10.981 DELETED - TRACK LIMITS AT TURN 10 (NEXT LAP)'."""
+    rows: list = []
+    back: List[Tuple[int, Optional[float], Optional[int]]] = []
+    for message in race_control.sort_values("date", kind="stable")["message"].dropna():
+        hit = TRACK_LIMITS.match(message)
+        if hit:
+            car, code, time, turn, lap, rest = hit.groups()
+            rows.append({"driver_number": int(car), "driver_code": code, "turn": turn,
+                         "message_lap": float(lap) if lap else np.nan, "next_lap": "NEXT LAP" in rest,
+                         "deleted_time_sec": _clock_seconds(time), "message": message})
+        undo = REINSTATED.match(message)
+        if undo:
+            car, time, lap = undo.groups()
+            back.append((int(car), round(_clock_seconds(time), 3) if time else None, int(lap) if lap else None))
+    columns = ["driver_number", "driver_code", "turn", "message_lap", "next_lap", "deleted_time_sec", "message"]
+    table = pd.DataFrame(rows, columns=columns)
+    table["reinstated"] = [any(car == c and (round(t, 3) == bt if bt is not None else m == bl) for c, bt, bl in back)
+                           for car, t, m in zip(table["driver_number"], table["deleted_time_sec"], table["message_lap"])]
+    return table
 
 
 def positions_at(position: pd.DataFrame, t0: pd.Timestamp, drivers: np.ndarray, end_sec: np.ndarray) -> np.ndarray:
