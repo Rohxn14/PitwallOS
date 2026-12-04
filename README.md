@@ -82,6 +82,13 @@ four existed.
 For scale: two clean laps in a row by the same driver differ by about 0.38 s on average in 2025. What is left is mostly rare big
 misses (traffic, battles, restarts).
 
+**Does what a model learns from one season hold in the next?** Yes. The models never carry a driver's pace between
+races: they read it from the driver's own laps in the race. What they learn is the shared physics (tyre wear, fuel,
+traffic). Each 2024 race was predicted twice: once trained on 2023 and the 2024 races before it, as in real use, and
+once trained on every other race of 2023-2024. The difference is under a thousandth of a second, for linear
+(-0.0004 s) and boosted (+0.0009 s), and too small to tell from luck, even over the season's first five races.
+`python -m src.models.new_season` (about 25 minutes; `--rungs linear` takes 15 s).
+
 ### Check it yourself in a quarter of an hour
 
 ```bash
