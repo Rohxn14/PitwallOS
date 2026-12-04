@@ -142,7 +142,7 @@ ran clean: where the gap is made, and how (braking later, more speed through the
 
 ## Getting started
 
-Requires Python 3.10+ (developed on 3.11; tests run on 3.10, 3.11 and 3.12).
+Requires Python 3.11+ (developed on 3.11; tests run on 3.11 and 3.12).
 
 ```bash
 git clone https://github.com/Rohxn14/PitwallOS
