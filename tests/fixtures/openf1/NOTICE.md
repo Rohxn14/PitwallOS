@@ -7,3 +7,6 @@ non-commercial use, with attribution, under the same licence. They are kept here
 and cleaning code. The project's MIT licence covers its code, not this data.
 
 Unofficial, not associated with Formula 1.
+
+`monaco_2026_race_control_laps_66_72.parquet`: OpenF1's Race Control messages of the 2026 Monaco Grand Prix, laps 66-72
+(the red flag given only as text, the restart behind the safety car, the standing start). Same licence as above.
